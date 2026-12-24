@@ -1,5 +1,6 @@
 package com.reykunzz.rotu
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -8,27 +9,31 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.reykunzz.rotu.databinding.ActivityMainBinding
+import java.io.File
 import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
-    private var selectedUri: Uri? = null
+    private var selectedDiscUri: Uri? = null
+    private val prefs by lazy { getSharedPreferences("rotu_prefs", Context.MODE_PRIVATE) }
 
     private val pickDiscLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            try {
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: SecurityException) {
-                // Temporary read permission is still valid for this session
-            }
-            selectedUri = uri
-            inspectSelectedFile(uri)
+            persistPermission(uri)
+            selectedDiscUri = uri
+            inspectSelectedDisc(uri)
+        }
+    }
+
+    private val pickModuleLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            persistPermission(uri)
+            importRecompModule(uri)
         }
     }
 
@@ -37,34 +42,112 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        binding.tvRuntimeStatus.text = getRuntimeStatus()
+        loadSettings()
+        refreshRuntimeStatus()
+        tryAutoLoadSavedModule()
 
         binding.btnSelectDisc.setOnClickListener {
             pickDiscLauncher.launch(arrayOf("*/*"))
         }
 
+        binding.btnImportModule.setOnClickListener {
+            pickModuleLauncher.launch(arrayOf("*/*"))
+        }
+
+        binding.cbWidescreen.setOnCheckedChangeListener { _, v ->
+            prefs.edit().putBoolean("widescreen", v).apply()
+        }
+        binding.cbVulkan.setOnCheckedChangeListener { _, v ->
+            prefs.edit().putBoolean("vulkan", v).apply()
+        }
+        binding.cbTouchControls.setOnCheckedChangeListener { _, v ->
+            prefs.edit().putBoolean("touch", v).apply()
+        }
+        binding.cb60Fps.setOnCheckedChangeListener { _, v ->
+            prefs.edit().putBoolean("fps60", v).apply()
+        }
+
         binding.btnStartGame.setOnClickListener {
-            if (selectedUri == null) {
-                Toast.makeText(this, "Pilih disc (.rvz / .iso) atau main.dol dulu.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            if (!isRecompReady()) {
+            if (isRecompReady()) {
+                Toast.makeText(this, "Host runtime aktif! Memulai game...", Toast.LENGTH_SHORT).show()
+            } else {
                 Toast.makeText(
                     this,
-                    "Launcher siap. Modul recomp GIQE78 belum ditautkan.",
+                    "Modul CPU sudah siap diimpor. Host grafis GX/Vulkan (ModernGekko/Aurora) adalah tahap berikutnya.",
                     Toast.LENGTH_LONG
                 ).show()
             }
         }
     }
 
-    private fun inspectSelectedFile(uri: Uri) {
-        val fileName = getDisplayName(uri) ?: uri.lastPathSegment ?: "file"
-        binding.tvDiscStatus.text = "File: $fileName\nMemeriksa file..."
+    private fun loadSettings() {
+        binding.cbWidescreen.isChecked = prefs.getBoolean("widescreen", true)
+        binding.cbVulkan.isChecked = prefs.getBoolean("vulkan", true)
+        binding.cbTouchControls.isChecked = prefs.getBoolean("touch", true)
+        binding.cb60Fps.isChecked = prefs.getBoolean("fps60", true)
+    }
+
+    private fun persistPermission(uri: Uri) {
+        try {
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: SecurityException) {
+            // Session permission remains valid
+        }
+    }
+
+    private fun refreshRuntimeStatus() {
+        binding.tvRuntimeStatus.text = getRuntimeStatus()
+    }
+
+    private fun tryAutoLoadSavedModule() {
+        val target = File(filesDir, "modules/libGIQE78_recomp.so")
+        if (target.exists() && target.length() > 0) {
+            val result = loadRecompModule(target.absolutePath)
+            binding.tvModuleStatus.text = "Terpasang: ${target.name} (${target.length() / 1024} KB)\n$result"
+            refreshRuntimeStatus()
+        }
+    }
+
+    private fun importRecompModule(uri: Uri) {
+        val name = getDisplayName(uri) ?: "libGIQE78_recomp.so"
+        binding.tvModuleStatus.text = "Mengimpor $name..."
 
         thread {
-            val isDol = fileName.endsWith(".dol", ignoreCase = true)
-            val statusText = if (isDol) {
+            try {
+                val modDir = File(filesDir, "modules").apply { mkdirs() }
+                val dest = File(modDir, "libGIQE78_recomp.so")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                } ?: throw IllegalStateException("Tidak bisa membuka stream file")
+
+                dest.setReadable(true, true)
+                dest.setExecutable(true, true)
+
+                val loadResult = loadRecompModule(dest.absolutePath)
+                runOnUiThread {
+                    binding.tvModuleStatus.text = "Terpasang: $name (${dest.length() / 1024} KB)\n$loadResult"
+                    refreshRuntimeStatus()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    binding.tvModuleStatus.text = "Gagal impor modul: ${e.message}"
+                }
+            }
+        }
+    }
+
+    private fun inspectSelectedDisc(uri: Uri) {
+        val fileName = getDisplayName(uri) ?: uri.lastPathSegment ?: "file"
+        val sizeText = getDisplaySize(uri)?.let { "${it / (1024 * 1024)} MB" } ?: "?"
+        binding.tvDiscStatus.text = "File: $fileName ($sizeText)\nMemeriksa..."
+
+        thread {
+            val statusText = if (fileName.endsWith(".dol", ignoreCase = true)) {
                 val sha1 = DiscVerifier.computeSha1(this, uri)
                 val region = DiscVerifier.identifyMainDol(sha1)
                 if (region != null) {
@@ -73,7 +156,7 @@ class MainActivity : AppCompatActivity() {
                     "File: $fileName\nSHA-1: ${sha1 ?: "gagal dibaca"}\n(Tidak cocok dengan US/EU/JP retail)"
                 }
             } else {
-                "File: $fileName\nFormat disc dipilih. Ekstraksi otomatis RVZ akan aktif setelah modul importer terintegrasi."
+                "File: $fileName ($sizeText)\n${DiscVerifier.inspectDiscHeader(this, uri)}"
             }
 
             runOnUiThread {
@@ -84,14 +167,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun getDisplayName(uri: Uri): String? {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                return c.getString(0)
-            }
+            if (c.moveToFirst()) return c.getString(0)
+        }
+        return null
+    }
+
+    private fun getDisplaySize(uri: Uri): Long? {
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) return c.getLong(0)
         }
         return null
     }
 
     private external fun getRuntimeStatus(): String
+    private external fun loadRecompModule(path: String): String
     private external fun isRecompReady(): Boolean
 
     companion object {
