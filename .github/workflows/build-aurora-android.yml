@@ -47,7 +47,9 @@ jobs:
             -DAURORA_DAWN_PROVIDER=package \
             -DAURORA_SDL3_PROVIDER=vendor \
             -DAURORA_NOD_PROVIDER=vendor \
-            -DRust_RUSTUP_INSTALL_MISSING_TARGET=ON
+            -DRust_RUSTUP_INSTALL_MISSING_TARGET=ON \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+            -DCMAKE_CXX_MODULE_STD=OFF
 
       - name: Build Aurora libraries
         run: |
