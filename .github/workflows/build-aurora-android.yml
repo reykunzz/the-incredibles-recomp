@@ -59,7 +59,7 @@ jobs:
           CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
           CFLAGS_aarch64_linux_android: "--target=aarch64-linux-android26"
         run: |
-          cmake --build build-aurora-android -j$(nproc)
+          cmake --build build-aurora-android --target aurora_core aurora_gx aurora_vi aurora_dvd aurora_card aurora_pad aurora_si aurora_os aurora_gd aurora_mtx aurora_main -j$(nproc)
 
       - name: Upload built libs
         uses: actions/upload-artifact@v4
