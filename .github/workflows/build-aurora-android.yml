@@ -1,0 +1,59 @@
+name: Build Aurora (Android arm64-v8a)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-aurora-android.yml'
+
+jobs:
+  build-aurora:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Android NDK & CMake/Ninja
+        run: |
+          echo "Checking preinstalled Android SDK/NDK..."
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          NDK_DIR=$(ls -d "$SDK_ROOT/ndk/"* 2>/dev/null | sort -V | tail -n1)
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Using NDK: $NDK_DIR"
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config
+
+      - name: Shallow clone encounter/aurora
+        run: |
+          git clone --depth 1 https://github.com/encounter/aurora.git aurora-src
+
+      - name: Configure Aurora for Android arm64-v8a
+        run: |
+          cmake -S aurora-src -B build-aurora-android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-26 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DAURORA_RVL=OFF \
+            -DAURORA_ENABLE_GX=ON \
+            -DAURORA_ENABLE_DVD=ON \
+            -DAURORA_ENABLE_CARD=ON \
+            -DAURORA_ENABLE_THP=OFF \
+            -DAURORA_ENABLE_RMLUI=OFF \
+            -DAURORA_DAWN_PROVIDER=package \
+            -DAURORA_SDL3_PROVIDER=vendor \
+            -DAURORA_NOD_PROVIDER=vendor
+
+      - name: Build Aurora libraries
+        run: |
+          cmake --build build-aurora-android -j$(nproc)
+
+      - name: Upload built libs
+        uses: actions/upload-artifact@v4
+        with:
+          name: aurora-android-arm64
+          path: |
+            build-aurora-android/**/*.a
+            build-aurora-android/**/*.so
+          if-no-files-found: warn
