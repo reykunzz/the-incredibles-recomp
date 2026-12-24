@@ -5,7 +5,6 @@
  * can verify and inspect the dynamically loaded ARM64 recompilation module
  * via dlopen() / dlsym().
  */
-unsigned dolrecomp_call_depth = 0;
 
 const char* rotu_get_module_info(void) {
     return "GIQE78 Recomp Module (ARM64) | 177 chunks | CPU code ready (awaiting GX/DSP host)";
