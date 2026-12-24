@@ -1,13 +1,14 @@
-name: Build Aurora (Android arm64-v8a)
+name: Build Aurora Host (Android arm64-v8a)
 
 on:
   workflow_dispatch:
   push:
     paths:
       - '.github/workflows/build-aurora-android.yml'
+      - 'host/**'
 
 jobs:
-  build-aurora:
+  build-rotu-host:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repo
@@ -28,12 +29,13 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/encounter/aurora.git aurora-src
 
-      - name: Configure Aurora for Android arm64-v8a
+      - name: Configure librotu_host.so for Android arm64-v8a
         env:
           PKG_CONFIG_LIBDIR: ""
           PKG_CONFIG_PATH: ""
         run: |
-          cmake -S aurora-src -B build-aurora-android -G Ninja \
+          cmake -S host -B build-host-android -G Ninja \
+            -DAURORA_SRC_DIR="$PWD/aurora-src" \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-26 \
@@ -51,7 +53,7 @@ jobs:
             -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
             -DCMAKE_CXX_MODULE_STD=OFF
 
-      - name: Build Aurora libraries
+      - name: Build librotu_host.so
         env:
           CC_aarch64_linux_android: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
           CXX_aarch64_linux_android: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++
@@ -59,13 +61,12 @@ jobs:
           CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
           CFLAGS_aarch64_linux_android: "--target=aarch64-linux-android26"
         run: |
-          cmake --build build-aurora-android --target aurora_core aurora_gx aurora_vi aurora_dvd aurora_card aurora_pad aurora_si aurora_os aurora_gd aurora_mtx aurora_main -j$(nproc)
+          cmake --build build-host-android --target rotu_host -j$(nproc)
+          ls -lh build-host-android/librotu_host.so
 
-      - name: Upload built libs
+      - name: Upload librotu_host.so
         uses: actions/upload-artifact@v4
         with:
-          name: aurora-android-arm64
-          path: |
-            build-aurora-android/**/*.a
-            build-aurora-android/**/*.so
-          if-no-files-found: warn
+          name: rotu-host-android-arm64
+          path: build-host-android/librotu_host.so
+          if-no-files-found: error
