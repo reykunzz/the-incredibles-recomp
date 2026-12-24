@@ -68,15 +68,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnStartGame.setOnClickListener {
-            if (isRecompReady()) {
-                Toast.makeText(this, "Host runtime aktif! Memulai game...", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(
-                    this,
-                    "Modul CPU sudah siap diimpor. Host grafis GX/Vulkan (ModernGekko/Aurora) adalah tahap berikutnya.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
+            startActivity(Intent(this, GameActivity::class.java))
         }
     }
 

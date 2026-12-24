@@ -21,17 +21,65 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Android SDK packages, NDK, and CMake
+      - name: Install Android SDK packages, NDK, CMake, Ninja & Rust target
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMANAGER="$(ls -1 "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n 1 || command -v sdkmanager)"
-          echo "Using sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
           "$SDKMANAGER" --install \
             "platforms;android-34" \
             "build-tools;34.0.0" \
             "ndk;26.3.11579264" \
             "cmake;3.22.1"
+          HOST_NDK=$(ls -d "$SDK_ROOT/ndk/"* 2>/dev/null | sort -V | tail -n1)
+          echo "HOST_NDK_HOME=$HOST_NDK" >> "$GITHUB_ENV"
+          echo "Using HOST NDK for Aurora: $HOST_NDK"
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config
+          rustup target add aarch64-linux-android
+
+      - name: Shallow clone encounter/aurora & build librotu_host.so
+        env:
+          PKG_CONFIG_LIBDIR: ""
+          PKG_CONFIG_PATH: ""
+        run: |
+          git clone --depth 1 https://github.com/encounter/aurora.git aurora-src
+          cmake -S host -B build-host-android -G Ninja \
+            -DAURORA_SRC_DIR="$PWD/aurora-src" \
+            -DCMAKE_TOOLCHAIN_FILE="$HOST_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-26 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DAURORA_RVL=OFF \
+            -DAURORA_ENABLE_GX=ON \
+            -DAURORA_ENABLE_DVD=ON \
+            -DAURORA_ENABLE_CARD=ON \
+            -DAURORA_ENABLE_THP=OFF \
+            -DAURORA_ENABLE_RMLUI=OFF \
+            -DAURORA_DAWN_PROVIDER=package \
+            -DAURORA_SDL3_PROVIDER=vendor \
+            -DAURORA_NOD_PROVIDER=vendor \
+            -DRust_RUSTUP_INSTALL_MISSING_TARGET=ON \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+            -DCMAKE_CXX_MODULE_STD=OFF
+
+          export CC_aarch64_linux_android="$HOST_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          export CXX_aarch64_linux_android="$HOST_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++"
+          export AR_aarch64_linux_android="$HOST_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$HOST_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          export CFLAGS_aarch64_linux_android="--target=aarch64-linux-android26"
+          cmake --build build-host-android --target rotu_host -j$(nproc)
+
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp build-host-android/librotu_host.so android/app/src/main/jniLibs/arm64-v8a/
+
+          mkdir -p android/app/src/main/java/dev/encounter/aurora
+          cp aurora-src/platforms/android/java/dev/encounter/aurora/AuroraSurface.java \
+             android/app/src/main/java/dev/encounter/aurora/
+
+          mkdir -p android/app/src/main/java/org/libsdl/app
+          cp build-host-android/_deps/sdl-src/android-project/app/src/main/java/org/libsdl/app/*.java \
+             android/app/src/main/java/org/libsdl/app/
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

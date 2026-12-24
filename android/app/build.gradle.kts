@@ -13,7 +13,7 @@ android {
         minSdk = 28
         targetSdk = 34
         versionCode = 1
-        versionName = "0.3.0-module-loader"
+        versionName = "0.4.0-aurora-host"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
