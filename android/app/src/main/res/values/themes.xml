@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.RotuRecomp" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#E63946</item>
+        <item name="colorSecondary">#F4A261</item>
+        <item name="android:statusBarColor">#111318</item>
+        <item name="android:navigationBarColor">#111318</item>
+    </style>
+</resources>

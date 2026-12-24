@@ -1,0 +1,19 @@
+{
+  "game_id": "GIQE78",
+  "title": "Disney-Pixar The Incredibles: Rise of the Underminer",
+  "region": "USA (NTSC-U)",
+  "expected_sha1": {
+    "sys/main.dol": "ef1087df2c1f04bf820b975483adf0d0d3f4d8bf"
+  },
+  "engine": {
+    "name": "EvilEngine",
+    "developer": "Heavy Iron Studios",
+    "graphics_middleware": "RenderWare"
+  },
+  "defaults": {
+    "renderer": "vulkan",
+    "aspect_ratio": "16:9",
+    "fps_target": 60,
+    "touch_controls": "auto"
+  }
+}

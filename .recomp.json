@@ -1,0 +1,19 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Disney-Pixar The Incredibles: Rise of the Underminer",
+  "system": "GameCube",
+  "type": "recomp",
+  "status": "wip",
+  "targets": ["Android"],
+  "toolchain": ["DolRecomp", "ModernGekko"],
+  "original": [
+    { "region": "USA", "serial": "GIQE78", "sha1": "ef1087df2c1f04bf820b975483adf0d0d3f4d8bf" },
+    { "region": "Europe", "serial": "GIQP78", "sha1": "a1d7029b04a15ebf664d63f0867e33bc2f69c1dd" },
+    { "region": "Japan", "serial": "GIQJ78", "sha1": "41dbc7d9a374eee68b78f9c9fb7880ca9e6cdb3a" }
+  ],
+  "project": "The Incredibles: Rise of the Underminer - Recompiled",
+  "approach": "DolRecomp static recompilation of PowerPC main.dol (guided by seilc/rotu symbols.txt) on ModernGekko/Aurora runtime",
+  "maintainers": [{ "name": "reykunzz", "link": "https://github.com/reykunzz" }],
+  "tags": ["android", "launcher", "arm64", "evilengine", "renderware", "wip"],
+  "notes": "Scaffold v0.2 combining seilc/rotu (14,955 US functions, EvilEngine/RenderWare) with the ModernGekko/DolRecomp architecture from SkiesOfArcadiaLegends-Recomp. Bring your own disc."
+}

@@ -1,0 +1,38 @@
+# Copyrighted game files - NEVER commit these to GitHub!
+orig/
+*.rvz
+*.iso
+*.gcm
+*.gcz
+*.wia
+*.ciso
+*.dol
+*.bin
+*.rel
+
+# Build outputs
+build/
+out/
+dist/
+*.apk
+*.aab
+*.so
+*.o
+*.a
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS
+.DS_Store
+Thumbs.db
