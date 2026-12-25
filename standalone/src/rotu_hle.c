@@ -18,6 +18,8 @@ static uint32_t g_rw_heap = 0x80800000u;
 static char     g_dvd_paths[MAX_DVD_SLOTS][128];
 static uint32_t g_dvd_sizes[MAX_DVD_SLOTS];
 static int      g_dvd_next_slot = 1;
+static uint32_t g_dvd_cb_ret_lr = 0u;
+static int      g_dvd_cb_active = 0;
 
 static int hle_dvd_find_or_open(const char* raw_path) {
     if (!g_dvd_open_cb || !raw_path || !raw_path[0]) return -1;
@@ -168,6 +170,7 @@ static int hle_apply_pre_hooks(CPUState* cpu) {
 }
 
 int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_steps, char* out_log, size_t out_cap) {
+    if (max_steps < 20000000u) max_steps = 20000000u;
     size_t pos = 0;
     if (out_log && out_cap > 0) out_log[0] = '\0';
 
@@ -178,6 +181,10 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
         return -1;
     }
     cpu_reset(&cpu);
+    hle_wr32(cpu.ram, 0x80000028u, 0x01800000u); // Physical MemSize = 24 MB
+    hle_wr32(cpu.ram, 0x800000F0u, 0x01800000u); // Simulated MemSize = 24 MB
+    hle_wr32(cpu.ram, 0x800000F8u, 162000000u);  // OS_BUS_CLOCK = 162 MHz
+    hle_wr32(cpu.ram, 0x800000FCu, 486000000u);  // OS_CORE_CLOCK = 486 MHz
 
     uint32_t entry = 0;
     if (!hle_load_dol(dol, dol_size, &cpu, &entry)) {
@@ -227,6 +234,21 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
             if (cpu.pc == 0x802A2380u && !(seen_sdk & 32u)) { seen_sdk |= 32u; hle_log(out_log, out_cap, &pos, "[HLE] HIT DVDFastOpen (step %u)\n", step); }
             if (cpu.pc == 0x8022F578u && !(seen_sdk & 64u)) { seen_sdk |= 64u; hle_log(out_log, out_cap, &pos, "[HLE] HIT VIWaitForRetrace (step %u)\n", step); }
             if (cpu.pc == 0x8021D110u && !(seen_sdk & 128u)) { seen_sdk |= 128u; hle_log(out_log, out_cap, &pos, "[HLE] HIT GXCopyDisp (step %u)\n", step); }
+        }
+        if (cpu.pc == 0x801ED364u && step > 703000u) {
+            static int div_logs = 0;
+            if (div_logs < 5) {
+                hle_log(out_log, out_cap, &pos, "[HLE] __div2i LR=0x%08X r3:r4=0x%08X%08X r5:r6=0x%08X%08X step=%u\n",
+                        cpu.lr, cpu.gpr[3], cpu.gpr[4], cpu.gpr[5], cpu.gpr[6], step);
+                div_logs++;
+            }
+
+        }
+        if (cpu.pc == 0xDEAD0000u && g_dvd_cb_active) {
+            g_dvd_cb_active = 0;
+            cpu.gpr[3] = 1u; // DVDReadAsyncPrio returns TRUE
+            cpu.pc = g_dvd_cb_ret_lr;
+            continue;
         }
         if (cpu.pc == 0x802A208Cu && g_dvd_open_cb) { // DVDConvertPathToEntrynum
             uint32_t pa = cpu.gpr[3] & 0x01FFFFFFu;
@@ -292,7 +314,17 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
                 hle_log(out_log, out_cap, &pos, "[HLE] DVDRead('%s', len=%u, off=%u) -> %d\n",
                         g_dvd_paths[slot], len, off, got);
             }
+            uint32_t cb = cpu.gpr[7];
             hle_wr32(cpu.ram, fi + 0x0Cu, 0u);
+            if (cb != 0u && got >= 0 && !g_dvd_cb_active) {
+                g_dvd_cb_active = 1;
+                g_dvd_cb_ret_lr = cpu.lr;
+                cpu.gpr[3] = (uint32_t)got;
+                cpu.gpr[4] = fi;
+                cpu.lr = 0xDEAD0000u;
+                cpu.pc = cb;
+                continue;
+            }
             cpu.gpr[3] = (got >= 0) ? 1u : 0u;
             cpu.pc = cpu.lr;
             continue;
