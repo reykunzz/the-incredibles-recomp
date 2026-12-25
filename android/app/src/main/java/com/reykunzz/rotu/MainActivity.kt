@@ -68,7 +68,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnStartGame.setOnClickListener {
-            startActivity(Intent(this, GameActivity::class.java))
+            val intent = Intent(this, GameActivity::class.java)
+            selectedDiscUri?.let { intent.putExtra("disc_uri", it.toString()) }
+            val modFile = File(filesDir, "modules/libGIQE78_recomp.so")
+            if (modFile.exists()) {
+                intent.putExtra("module_path", modFile.absolutePath)
+            }
+            startActivity(intent)
         }
     }
 
