@@ -37,6 +37,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        val logFile = File(filesDir, "rotu_boot.log")
+        if (logFile.exists()) {
+            val txt = runCatching { logFile.readText().trim() }.getOrNull()
+            if (!txt.isNullOrEmpty()) {
+                binding.tvRuntimeStatus.text = txt
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)

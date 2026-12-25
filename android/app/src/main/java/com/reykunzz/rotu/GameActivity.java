@@ -38,6 +38,9 @@ public class GameActivity extends SDLActivity {
             args.add(modulePath);
         }
 
+        args.add("--log");
+        args.add(new java.io.File(getFilesDir(), "rotu_boot.log").getAbsolutePath());
+
         launchArgs = args.toArray(new String[0]);
 
         try {

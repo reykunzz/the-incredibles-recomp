@@ -13,7 +13,7 @@ android {
         minSdk = 28
         targetSdk = 34
         versionCode = 1
-        versionName = "0.5.0-rvz-recomp-link"
+        versionName = "0.6.0-dvd-cpu-bridge"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
