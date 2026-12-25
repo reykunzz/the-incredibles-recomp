@@ -17,6 +17,12 @@ typedef void (*rotu_gx_copy_disp_cb_t)(uint32_t xfb_va, uint32_t clear_fb);
 static rotu_vi_retrace_cb_t g_vi_retrace_cb = NULL;
 static rotu_gx_copy_disp_cb_t g_gx_copy_disp_cb = NULL;
 
+typedef void (*rotu_gx_state_cb_t)(uint32_t op, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
+static rotu_gx_state_cb_t g_gx_state_cb = NULL;
+void rotu_hle_set_gx_state_cb(rotu_gx_state_cb_t cb) {
+    g_gx_state_cb = cb;
+}
+
 void rotu_hle_set_vi_gx_callbacks(rotu_vi_retrace_cb_t vi_cb, rotu_gx_copy_disp_cb_t gx_cb) {
     g_vi_retrace_cb = vi_cb;
     g_gx_copy_disp_cb = gx_cb;
@@ -215,6 +221,7 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
     uint32_t last_pc = entry;
 
     static uint32_t pc_ring[32]; uint32_t pc_ridx = 0; uint32_t prev_r_pc = 0;
+    uint32_t cnt_gx_init=0, cnt_gx_clear=0, cnt_gx_scis=0, cnt_gx_blend=0, cnt_gx_col=0, cnt_gx_alpha=0, cnt_gx_z=0, cnt_gx_tev=0, cnt_gx_dd=0, cnt_gx_sr=0;
     for (uint32_t step = 0; step < max_steps; step++) {
         if ((cpu.pc & 0xFFFF0000u) != 0 && cpu.pc != prev_r_pc) {
             if (cpu.pc < prev_r_pc || cpu.pc > prev_r_pc + 16u) {
@@ -361,7 +368,24 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
                 continue;
             }
         }
-        if (cpu.pc == 0x80285F50u) { // RwCameraShowRaster probe
+        if (cpu.pc == 0x80219A00u) { cnt_gx_init++; if (g_gx_state_cb) g_gx_state_cb(1u, 0, 0, 0, 0); }
+        else if (cpu.pc == 0x8021CE7Cu) {
+            cnt_gx_clear++;
+            uint32_t p = cpu.gpr[3] & 0x01FFFFFFu;
+            const uint8_t *m = cpu.ram;
+            uint32_t rgba = ((uint32_t)m[p]<<24)|((uint32_t)m[p+1]<<16)|((uint32_t)m[p+2]<<8)|(uint32_t)m[p+3];
+            if (g_gx_state_cb) g_gx_state_cb(2u, rgba, cpu.gpr[4], 0, 0);
+        }
+        else if (cpu.pc == 0x802201D4u) { cnt_gx_scis++;  if (g_gx_state_cb) g_gx_state_cb(3u, cpu.gpr[3], cpu.gpr[4], cpu.gpr[5], cpu.gpr[6]); }
+        else if (cpu.pc == 0x8021FA10u) { cnt_gx_blend++; if (g_gx_state_cb) g_gx_state_cb(4u, cpu.gpr[3], cpu.gpr[4], cpu.gpr[5], cpu.gpr[6]); }
+        else if (cpu.pc == 0x8021FA64u) { cnt_gx_col++;   if (g_gx_state_cb) g_gx_state_cb(5u, cpu.gpr[3], 0, 0, 0); }
+        else if (cpu.pc == 0x8021FA90u) { cnt_gx_alpha++; if (g_gx_state_cb) g_gx_state_cb(6u, cpu.gpr[3], 0, 0, 0); }
+        else if (cpu.pc == 0x8021FABCu) { cnt_gx_z++;     if (g_gx_state_cb) g_gx_state_cb(7u, cpu.gpr[3], cpu.gpr[4], cpu.gpr[5], 0); }
+        else if (cpu.pc == 0x8021F6B0u) { cnt_gx_tev++;   if (g_gx_state_cb) g_gx_state_cb(8u, cpu.gpr[3], 0, 0, 0); }
+        else if (cpu.pc == 0x8021C198u) { cnt_gx_dd++;    if (g_gx_state_cb) g_gx_state_cb(9u, 0, 0, 0, 0); }
+        if (cpu.pc == 0x80285F50u) { // RwCameraShowRaster -> frame swap
+            cnt_gx_sr++;
+            if (g_gx_state_cb) g_gx_state_cb(10u, 0, 0, 0, 0);
             static uint32_t rw_sr = 0;
             if (++rw_sr <= 5u) {
                 hle_log(out_log, out_cap, &pos, "[HLE] HIT RwCameraShowRaster #%u (step %u)\n", rw_sr, step);
@@ -691,6 +715,7 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
         }
     }
 
+    hle_log(out_log, out_cap, &pos, "[HLE] GX calls: init=%u clear=%u scissor=%u blend=%u colUpd=%u alphaUpd=%u zMode=%u tev=%u drawDone=%u showRaster=%u\n", cnt_gx_init, cnt_gx_clear, cnt_gx_scis, cnt_gx_blend, cnt_gx_col, cnt_gx_alpha, cnt_gx_z, cnt_gx_tev, cnt_gx_dd, cnt_gx_sr);
     hle_log(out_log, out_cap, &pos,
             "[HLE] Done: steps=%u last_pc=0x%08X OSInit=%d DVDInit=%d main=%d\n",
             executed, last_pc, hit_osinit, hit_dvdinit, hit_main);

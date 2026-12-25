@@ -183,6 +183,52 @@ static void rotu_vi_retrace_bridge(void) {
   }
 }
 
+typedef void (*fn_set_gx_state_t)(void (*cb)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t));
+static uint32_t g_gx_clear_rgba = 0x101828FFu;
+static uint32_t g_gx_clear_z = 0x00FFFFFFu;
+
+static void rotu_gx_state_bridge(uint32_t op, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+  if (!g_aurora_ready) return;
+  switch (op) {
+    case 2u: /* GXSetCopyClear */
+      g_gx_clear_rgba = a0;
+      g_gx_clear_z = a1 & 0x00FFFFFFu;
+      {
+        GXColor c = { (u8)(a0 >> 24), (u8)(a0 >> 16), (u8)(a0 >> 8), (u8)a0 };
+        GXSetCopyClear(c, g_gx_clear_z);
+      }
+      break;
+    case 3u: /* GXSetScissor */
+      GXSetScissor(a0, a1, a2, a3);
+      break;
+    case 4u: /* GXSetBlendMode */
+      GXSetBlendMode((GXBlendMode)a0, (GXBlendFactor)a1, (GXBlendFactor)a2, (GXLogicOp)a3);
+      break;
+    case 5u: /* GXSetColorUpdate */
+      GXSetColorUpdate((GXBool)(a0 != 0u));
+      break;
+    case 6u: /* GXSetAlphaUpdate */
+      GXSetAlphaUpdate((GXBool)(a0 != 0u));
+      break;
+    case 7u: /* GXSetZMode */
+      GXSetZMode((GXBool)(a0 != 0u), (GXCompare)a1, (GXBool)(a2 != 0u));
+      break;
+    case 8u: /* GXSetNumTevStages */
+      GXSetNumTevStages((u8)a0);
+      break;
+    case 10u: /* RwCameraShowRaster -> swap */
+      g_gx_copy_count++;
+      if (aurora_begin_frame()) {
+        GXColor c = { (u8)(g_gx_clear_rgba >> 24), (u8)(g_gx_clear_rgba >> 16), (u8)(g_gx_clear_rgba >> 8), (u8)g_gx_clear_rgba };
+        GXSetCopyClear(c, g_gx_clear_z);
+        aurora_end_frame();
+      }
+      break;
+    default:
+      break;
+  }
+}
+
 static void rotu_gx_copy_disp_bridge(uint32_t xfb_va, uint32_t clear_fb) {
   (void)xfb_va;
   (void)clear_fb;
@@ -207,7 +253,7 @@ int aurora_main(int argc, char* argv[]) {
   }
 
   if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
-  boot_log("=== RotuHost v0.9.1-ux-raster ===");
+  boot_log("=== RotuHost v0.9.2-gx-bridge-alpha ===");
 
   if (disc_path && disc_path[0]) {
     g_dvd_ok = aurora_dvd_open(disc_path);
@@ -243,6 +289,12 @@ fn_set_dvd_t fn_set_dvd = NULL;
     }
     if (fn_set_vi_gx) {
       fn_set_vi_gx(rotu_vi_retrace_bridge, rotu_gx_copy_disp_bridge);
+      fn_set_gx_state_t fn_set_gx_state = (fn_set_gx_state_t)dlsym(g_mod_handle, "rotu_hle_set_gx_state_cb");
+      if (fn_set_gx_state) {
+        g_aurora_ready = true;
+        fn_set_gx_state(rotu_gx_state_bridge);
+        boot_log("[GFX] GX state bridge connected to Aurora (10 ops)");
+      }
       boot_log("[GFX] VI/GX HLE callbacks connected to Aurora");
     }
   }
