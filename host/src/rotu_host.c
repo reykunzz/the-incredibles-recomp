@@ -146,20 +146,60 @@ int aurora_main(int argc, char* argv[]) {
   }
 
   if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
-  boot_log("=== RotuHost v0.7.0-cpu-boot-in-app ===");
+  boot_log("=== RotuHost v0.8.0-dvd-hle-bridge ===");
 
   if (disc_path && disc_path[0]) {
     g_dvd_ok = aurora_dvd_open(disc_path);
     boot_log("[RVZ] open=%d FST=%d", g_dvd_ok ? 1 : 0, g_dvd_ok ? (int)aurora_dvd_base_entry_count() : 0);
   }
 
-  fn_run_boot_t fn_boot = NULL;
+  typedef void (*fn_set_dvd_t)(int (*open_cb)(const char*), int (*read_cb)(const char*, void*, uint32_t, uint32_t));
+static int rotu_dvd_open_bridge(const char* path) {
+  if (!path || !path[0]) return -1;
+  DVDFileInfo fi;
+  memset(&fi, 0, sizeof(fi));
+  if (DVDOpen((char*)path, &fi)) {
+    uint32_t len = fi.length;
+    DVDClose(&fi);
+    return (int)len;
+  }
+  char lower[128] = {0};
+  for (int i = 0; i < 127 && path[i]; i++) {
+    char c = path[i];
+    lower[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+  }
+  if (DVDOpen(lower, &fi)) {
+    uint32_t len = fi.length;
+    DVDClose(&fi);
+    return (int)len;
+  }
+  return -1;
+}
+static int rotu_dvd_read_bridge(const char* path, void* dst, uint32_t len, uint32_t offset) {
+  if (!path || !dst || len == 0) return -1;
+  DVDFileInfo fi;
+  memset(&fi, 0, sizeof(fi));
+  if (!DVDOpen((char*)path, &fi)) {
+    char lower[128] = {0};
+    for (int i = 0; i < 127 && path[i]; i++) {
+      char c = path[i];
+      lower[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+    }
+    if (!DVDOpen(lower, &fi)) return -1;
+  }
+  int rd = DVDReadPrio(&fi, dst, (s32)len, (s32)offset, 2);
+  DVDClose(&fi);
+  return rd;
+}
+fn_run_boot_t fn_boot = NULL;
+fn_set_dvd_t fn_set_dvd = NULL;
   if (module_path && module_path[0]) {
     g_mod_handle = dlopen(module_path, RTLD_NOW);
     if (g_mod_handle) {
       fn_str_t fn_id = (fn_str_t)dlsym(g_mod_handle, "rotu_get_game_id");
       fn_u32_t fn_ep = (fn_u32_t)dlsym(g_mod_handle, "rotu_get_entry_point");
       fn_boot = (fn_run_boot_t)dlsym(g_mod_handle, "rotu_hle_run_boot_mem");
+      fn_set_dvd = (fn_set_dvd_t)dlsym(g_mod_handle, "rotu_hle_set_dvd_callbacks");
       boot_log("[MOD] OK id=%s entry=0x%08X hle=%s",
                fn_id ? fn_id() : "?",
                fn_ep ? fn_ep() : 0u,
@@ -170,12 +210,19 @@ int aurora_main(int argc, char* argv[]) {
     }
   }
 
+  if (g_dvd_ok) {
+    DVDInit();
+    if (fn_set_dvd) {
+      fn_set_dvd(rotu_dvd_open_bridge, rotu_dvd_read_bridge);
+      boot_log("[DVD] HLE callbacks connected to Aurora (.rvz)");
+    }
+  }
   if (g_mod_ok && fn_boot && dol_path && dol_path[0]) {
     size_t dol_sz = 0;
     uint8_t* dol_buf = read_entire_file(dol_path, &dol_sz);
     if (dol_buf) {
       boot_log("[CPU] Booting main.dol (%zu bytes) inside :game...", dol_sz);
-      char hle_log[2048];
+      char hle_log[8192];
       int steps = fn_boot(dol_buf, dol_sz, 2000000u, hle_log, sizeof(hle_log));
       free(dol_buf);
       if (steps > 0) {

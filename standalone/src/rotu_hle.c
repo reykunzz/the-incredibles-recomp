@@ -12,6 +12,51 @@ typedef int (*rotu_dvd_read_cb_t)(const char* path, void* dst, uint32_t len, uin
 
 static rotu_dvd_open_cb_t g_dvd_open_cb = NULL;
 static rotu_dvd_read_cb_t g_dvd_read_cb = NULL;
+static uint32_t g_rw_heap = 0x80800000u;
+
+#define MAX_DVD_SLOTS 64
+static char     g_dvd_paths[MAX_DVD_SLOTS][128];
+static uint32_t g_dvd_sizes[MAX_DVD_SLOTS];
+static int      g_dvd_next_slot = 1;
+
+static int hle_dvd_find_or_open(const char* raw_path) {
+    if (!g_dvd_open_cb || !raw_path || !raw_path[0]) return -1;
+    char norm[128] = {0};
+    if (raw_path[0] == '/') {
+        snprintf(norm, sizeof(norm), "%s", raw_path);
+    } else {
+        snprintf(norm, sizeof(norm), "/%s", raw_path);
+    }
+    for (int i = 1; i < g_dvd_next_slot; i++) {
+        if (strcmp(g_dvd_paths[i], norm) == 0) return i;
+    }
+    int sz = g_dvd_open_cb(norm);
+    if (sz < 0 && raw_path[0] != '/') {
+        sz = g_dvd_open_cb(raw_path);
+        if (sz >= 0) snprintf(norm, sizeof(norm), "%s", raw_path);
+    }
+    if (sz < 0) return -1;
+    if (g_dvd_next_slot >= MAX_DVD_SLOTS) g_dvd_next_slot = 1;
+    int slot = g_dvd_next_slot++;
+    snprintf(g_dvd_paths[slot], sizeof(g_dvd_paths[slot]), "%s", norm);
+    g_dvd_sizes[slot] = (uint32_t)sz;
+    return slot;
+}
+
+static inline void hle_wr32(uint8_t* ram, uint32_t va, uint32_t val) {
+    uint32_t o = va & 0x01FFFFFFu;
+    if (o + 4u > 0x01800000u) return;
+    ram[o]   = (uint8_t)(val >> 24);
+    ram[o+1] = (uint8_t)(val >> 16);
+    ram[o+2] = (uint8_t)(val >> 8);
+    ram[o+3] = (uint8_t)(val);
+}
+
+static inline uint32_t hle_rd32(const uint8_t* ram, uint32_t va) {
+    uint32_t o = va & 0x01FFFFFFu;
+    if (o + 4u > 0x01800000u) return 0u;
+    return ((uint32_t)ram[o]<<24)|((uint32_t)ram[o+1]<<16)|((uint32_t)ram[o+2]<<8)|((uint32_t)ram[o+3]);
+}
 
 void rotu_hle_set_dvd_callbacks(rotu_dvd_open_cb_t open_cb, rotu_dvd_read_cb_t read_cb) {
     g_dvd_open_cb = open_cb;
@@ -67,6 +112,34 @@ static int hle_load_dol(const uint8_t* dol, size_t sz, CPUState* cpu, uint32_t* 
 
 static int hle_apply_pre_hooks(CPUState* cpu) {
     switch (cpu->pc) {
+    case 0x8022383Cu: // OSInit epilogue -> resume __start setelah bl OSInit
+        cpu->pc = 0x800033A0u;
+        return 1;
+    case 0x802865DCu: { // MallocWrapper -> bump allocator di cpu.ram
+        uint32_t sz = (cpu->gpr[3] + 31u) & ~31u;
+        if (sz == 0) sz = 32u;
+        if (g_rw_heap + sz < 0x81700000u) {
+            cpu->gpr[3] = g_rw_heap;
+            g_rw_heap += sz;
+        } else {
+            cpu->gpr[3] = 0u;
+        }
+        cpu->pc = cpu->lr;
+        return 1;
+    }
+    case 0x8028660Cu: // FreeWrapper (no-op untuk bump allocator)
+        cpu->pc = cpu->lr;
+        return 1;
+    case 0x8020856Cu: // __ARChecksize -> skip polling ARAM hardware
+        cpu->pc = cpu->lr;
+        return 1;
+    case 0x8020855Cu: // __ARGetInterruptStatus -> 0
+        cpu->gpr[3] = 0u;
+        cpu->pc = cpu->lr;
+        return 1;
+    case 0x802314C4u: // FMUSIC_StopAllSongs -> silent no-op
+        cpu->pc = cpu->lr;
+        return 1;
     case 0x80224E7Cu: // __OSCacheInit
         cpu->pc = cpu->lr;
         return 1;
@@ -128,10 +201,152 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
     for (uint32_t step = 0; step < max_steps; step++) {
         if (cpu.pc == 0x80223378u) hit_osinit = 1;
         if (cpu.pc == 0x802A28C0u) hit_dvdinit = 1;
-        if (cpu.pc == 0x800C733Cu) {
+        {
+            static uint32_t seen_sdk = 0u;
+            if (cpu.pc == 0x8020856Cu && !(seen_sdk & 1u)) { seen_sdk |= 1u; hle_log(out_log, out_cap, &pos, "[HLE] HIT __ARChecksize (step %u)\n", step); }
+            if (cpu.pc == 0x8022F0C8u && !(seen_sdk & 2u)) { seen_sdk |= 2u; hle_log(out_log, out_cap, &pos, "[HLE] HIT VIInit (step %u)\n", step); }
+            if (cpu.pc == 0x8022C47Cu && !(seen_sdk & 4u)) { seen_sdk |= 4u; hle_log(out_log, out_cap, &pos, "[HLE] HIT PADInit (step %u)\n", step); }
+            if (cpu.pc == 0x80219A00u && !(seen_sdk & 8u)) { seen_sdk |= 8u; hle_log(out_log, out_cap, &pos, "[HLE] HIT GXInit (step %u)\n", step); }
+            if (cpu.pc == 0x802A23F4u && !(seen_sdk & 16u)) { seen_sdk |= 16u; hle_log(out_log, out_cap, &pos, "[HLE] HIT DVDOpen (step %u)\n", step); }
+            if (cpu.pc == 0x8007B498u || cpu.pc == 0x802A208Cu || cpu.pc == 0x802A23F4u) {
+                static int dvd_logs = 0;
+                if (dvd_logs < 10) {
+                    uint32_t pa = cpu.gpr[3] & 0x01FFFFFFu;
+                    const char* tag = (cpu.pc == 0x8007B498u) ? "iFileOpen" :
+                                      (cpu.pc == 0x802A208Cu) ? "DVDConvertPath" : "DVDOpen";
+                    char pbuf[64] = {0};
+                    for (int k = 0; k < 63 && (pa + k) < 0x01800000u; k++) {
+                        uint8_t c = cpu.ram[pa + k];
+                        if (!c) break;
+                        pbuf[k] = (c >= 32 && c < 127) ? (char)c : '?';
+                    }
+                    hle_log(out_log, out_cap, &pos, "[HLE] %s('%s') step=%u\n", tag, pbuf, step);
+                    dvd_logs++;
+                }
+            }
+            if (cpu.pc == 0x802A2380u && !(seen_sdk & 32u)) { seen_sdk |= 32u; hle_log(out_log, out_cap, &pos, "[HLE] HIT DVDFastOpen (step %u)\n", step); }
+            if (cpu.pc == 0x8022F578u && !(seen_sdk & 64u)) { seen_sdk |= 64u; hle_log(out_log, out_cap, &pos, "[HLE] HIT VIWaitForRetrace (step %u)\n", step); }
+            if (cpu.pc == 0x8021D110u && !(seen_sdk & 128u)) { seen_sdk |= 128u; hle_log(out_log, out_cap, &pos, "[HLE] HIT GXCopyDisp (step %u)\n", step); }
+        }
+        if (cpu.pc == 0x802A208Cu && g_dvd_open_cb) { // DVDConvertPathToEntrynum
+            uint32_t pa = cpu.gpr[3] & 0x01FFFFFFu;
+            char pbuf[128] = {0};
+            for (int k = 0; k < 127 && (pa + k) < 0x01800000u; k++) {
+                uint8_t c = cpu.ram[pa + k];
+                if (!c) break;
+                pbuf[k] = (char)c;
+            }
+            int slot = hle_dvd_find_or_open(pbuf);
+            hle_log(out_log, out_cap, &pos, "[HLE] DVDConvertPath('%s') -> entry=%d sz=%u\n",
+                    pbuf, slot, (slot > 0) ? g_dvd_sizes[slot] : 0u);
+            cpu.gpr[3] = (slot > 0) ? (uint32_t)slot : 0xFFFFFFFFu;
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc == 0x802A2380u && g_dvd_open_cb) { // DVDFastOpen
+            int slot = (int)cpu.gpr[3];
+            uint32_t fi = cpu.gpr[4];
+            if (slot > 0 && slot < g_dvd_next_slot) {
+                hle_wr32(cpu.ram, fi + 0x0Cu, 0u); // DVD_STATE_END
+                hle_wr32(cpu.ram, fi + 0x30u, (uint32_t)slot);
+                hle_wr32(cpu.ram, fi + 0x34u, g_dvd_sizes[slot]);
+                cpu.gpr[3] = 1u;
+            } else {
+                cpu.gpr[3] = 0u;
+            }
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc == 0x802A23F4u && g_dvd_open_cb) { // DVDOpen
+            uint32_t pa = cpu.gpr[3] & 0x01FFFFFFu;
+            uint32_t fi = cpu.gpr[4];
+            char pbuf[128] = {0};
+            for (int k = 0; k < 127 && (pa + k) < 0x01800000u; k++) {
+                uint8_t c = cpu.ram[pa + k];
+                if (!c) break;
+                pbuf[k] = (char)c;
+            }
+            int slot = hle_dvd_find_or_open(pbuf);
+            hle_log(out_log, out_cap, &pos, "[HLE] DVDOpen('%s') -> entry=%d sz=%u\n",
+                    pbuf, slot, (slot > 0) ? g_dvd_sizes[slot] : 0u);
+            if (slot > 0) {
+                hle_wr32(cpu.ram, fi + 0x0Cu, 0u);
+                hle_wr32(cpu.ram, fi + 0x30u, (uint32_t)slot);
+                hle_wr32(cpu.ram, fi + 0x34u, g_dvd_sizes[slot]);
+                cpu.gpr[3] = 1u;
+            } else {
+                cpu.gpr[3] = 0u;
+            }
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc == 0x802A2704u && g_dvd_read_cb) { // DVDReadAsyncPrio
+            uint32_t fi = cpu.gpr[3];
+            uint32_t dst = cpu.gpr[4] & 0x01FFFFFFu;
+            uint32_t len = cpu.gpr[5];
+            uint32_t off = cpu.gpr[6];
+            int slot = (int)hle_rd32(cpu.ram, fi + 0x30u);
+            int got = -1;
+            if (slot > 0 && slot < g_dvd_next_slot && dst + len <= 0x01800000u) {
+                got = g_dvd_read_cb(g_dvd_paths[slot], cpu.ram + dst, len, off);
+                hle_log(out_log, out_cap, &pos, "[HLE] DVDRead('%s', len=%u, off=%u) -> %d\n",
+                        g_dvd_paths[slot], len, off, got);
+            }
+            hle_wr32(cpu.ram, fi + 0x0Cu, 0u);
+            cpu.gpr[3] = (got >= 0) ? 1u : 0u;
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc == 0x802A24BCu) { cpu.gpr[3] = 1u; cpu.pc = cpu.lr; continue; } // DVDClose
+        if (cpu.pc == 0x802A4A18u || cpu.pc == 0x802A4A64u) { cpu.gpr[3] = 0u; cpu.pc = cpu.lr; continue; } // DVDGet*Status
+        if (cpu.pc == 0x8022F578u) {
+            static int vi_ticks = 0;
+            vi_ticks++;
+            if (vi_ticks <= 5) {
+                hle_log(out_log, out_cap, &pos, "[HLE] VIWaitForRetrace tick #%d (step %u)\n", vi_ticks, step);
+            }
+            if (vi_ticks >= 5) {
+                hle_log(out_log, out_cap, &pos, "[HLE] 5 VBlank ticks reached! Ready to hook DVD/GX/PAD.\n");
+                break;
+            }
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc >= 0x802314C4u && cpu.pc < 0x802315E4u) {
+            static int skip_fm = 0;
+            if (skip_fm < 3) {
+                hle_log(out_log, out_cap, &pos, "[HLE] SKIP FMUSIC_StopAllSongs @ 0x%08X (step %u)\n", cpu.pc, step);
+            }
+            skip_fm++;
+            if (cpu.pc >= 0x802314D4u) {
+                uint32_t sp = cpu.gpr[1] & 0x01FFFFFFu;
+                const uint8_t *m = cpu.ram;
+                #define BE32(off) (((uint32_t)m[(off)]<<24)|((uint32_t)m[(off)+1]<<16)|((uint32_t)m[(off)+2]<<8)|(uint32_t)m[(off)+3])
+                for (int r = 27; r <= 31; r++) {
+                    cpu.gpr[r] = BE32((sp + 0x0Cu + (uint32_t)(r - 27) * 4u) & 0x01FFFFFFu);
+                }
+                cpu.lr = BE32((sp + 0x24u) & 0x01FFFFFFu);
+                #undef BE32
+                cpu.gpr[1] += 32u;
+            }
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc >= 0x8020856Cu && cpu.pc < 0x80209D60u) {
+            static int skip_ar = 0;
+            if (skip_ar < 3) {
+                hle_log(out_log, out_cap, &pos, "[HLE] SKIP __ARChecksize @ 0x%08X -> LR=0x%08X (step %u)\n", cpu.pc, cpu.lr, step);
+            }
+            skip_ar++;
+            if (cpu.pc >= 0x80208580u) {
+                cpu.gpr[1] += 704u; // restore stack frame __ARChecksize (stwu r1, -704(r1))
+            }
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc == 0x800C733Cu && !hit_main) {
             hit_main = 1;
             hle_log(out_log, out_cap, &pos, "[HLE] HIT EvilEngine main() @ 0x%08X (step %u)!\n", cpu.pc, step);
-            break;
         }
         if (hle_apply_pre_hooks(&cpu)) continue;
 
@@ -140,6 +355,17 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
         executed++;
         last_pc = cpu.pc;
 
+        if (cpu.exception && cpu.pc == 0x00000800u) {
+            static int fp_fix = 0;
+            if (fp_fix < 20) {
+                fp_fix++;
+                cpu.msr |= 0x2000u;
+                cpu.exception = 0;
+                cpu.program_exception = 0;
+                cpu.pc = before_pc;
+                continue;
+            }
+        }
         if (cpu.exception && cpu.pc == 0x00000700u && cpu.lr == 0x80223C40u) {
             cpu.exception = 0;
             cpu.program_exception = 0;
@@ -160,7 +386,10 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
             cpu.pc = cpu.lr;
             continue;
         }
-        if (cpu.pc == 0x00000000u && before_pc != 0u && null_calls < 1) {
+        if (cpu.pc == 0x00000000u && before_pc != 0u && !(before_pc >= 0x80281C00u && before_pc <= 0x80281E60u)) {
+            hle_log(out_log, out_cap, &pos, "[HLE] NULL call from=0x%08X LR=0x%08X step=%u\n", before_pc, cpu.lr, step);
+        }
+        if (cpu.pc == 0x00000000u && before_pc != 0u && null_calls < 200) {
             null_calls++;
             cpu.exception = 0;
             if (cpu.lr == 0x00000000u) {
