@@ -207,7 +207,7 @@ int aurora_main(int argc, char* argv[]) {
   }
 
   if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
-  boot_log("=== RotuHost v0.9.0-gx-vi-bridge ===");
+  boot_log("=== RotuHost v0.9.1-ux-raster ===");
 
   if (disc_path && disc_path[0]) {
     g_dvd_ok = aurora_dvd_open(disc_path);
@@ -251,7 +251,7 @@ fn_set_dvd_t fn_set_dvd = NULL;
     uint8_t* dol_buf = read_entire_file(dol_path, &dol_sz);
     if (dol_buf) {
       boot_log("[CPU] Booting main.dol (%zu bytes) inside :game...", dol_sz);
-      char hle_log[8192];
+      char hle_log[32768];
       int steps = fn_boot(dol_buf, dol_sz, 2000000u, hle_log, sizeof(hle_log));
       free(dol_buf);
       if (steps > 0) {

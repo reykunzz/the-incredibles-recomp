@@ -1,6 +1,12 @@
 package com.reykunzz.rotu;
 
 import android.content.Context;
+import android.content.Intent;
+import android.graphics.Color;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.FrameLayout;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
@@ -51,10 +57,50 @@ public class GameActivity extends SDLActivity {
 
         try {
             super.onCreate(savedInstanceState);
+            addLauncherOverlayButton();
         } catch (Throwable t) {
             Toast.makeText(this, "GameActivity crash: " + t.getClass().getSimpleName() + ": " + t.getMessage(), Toast.LENGTH_LONG).show();
             finish();
         }
+    }
+
+    private void addLauncherOverlayButton() {
+        try {
+            FrameLayout overlay = new FrameLayout(this);
+            Button btn = new Button(this);
+            btn.setText("← Launcher");
+            btn.setAllCaps(false);
+            btn.setTextColor(Color.WHITE);
+            btn.setBackgroundColor(0x99222222);
+            btn.setTextSize(12f);
+            btn.setPadding(24, 8, 24, 8);
+            btn.setOnClickListener(v -> returnToLauncher());
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END
+            );
+            lp.topMargin = 16;
+            lp.rightMargin = 16;
+            overlay.addView(btn, lp);
+            addContentView(overlay, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+        } catch (Throwable ignored) {}
+    }
+
+    private void returnToLauncher() {
+        Intent i = new Intent(this, MainActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(i);
+        finish();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        returnToLauncher();
     }
 
     @Override

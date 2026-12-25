@@ -179,7 +179,7 @@ static int hle_apply_pre_hooks(CPUState* cpu) {
 }
 
 int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_steps, char* out_log, size_t out_cap) {
-    if (max_steps < 20000000u) max_steps = 20000000u;
+    if (max_steps < 2500000u) max_steps = 2500000u; else if (max_steps > 2500000u) max_steps = 2500000u;
     size_t pos = 0;
     if (out_log && out_cap > 0) out_log[0] = '\0';
 
@@ -214,7 +214,14 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
     uint32_t executed = 0;
     uint32_t last_pc = entry;
 
+    static uint32_t pc_ring[32]; uint32_t pc_ridx = 0; uint32_t prev_r_pc = 0;
     for (uint32_t step = 0; step < max_steps; step++) {
+        if ((cpu.pc & 0xFFFF0000u) != 0 && cpu.pc != prev_r_pc) {
+            if (cpu.pc < prev_r_pc || cpu.pc > prev_r_pc + 16u) {
+                pc_ring[pc_ridx++ & 31u] = cpu.pc;
+            }
+            prev_r_pc = cpu.pc;
+        }
         if (cpu.pc == 0x80223378u) hit_osinit = 1;
         if (cpu.pc == 0x802A28C0u) hit_dvdinit = 1;
         {
@@ -268,11 +275,140 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
             cpu.pc = g_dvd_cb_ret_lr;
             continue;
         }
-        if (cpu.pc == 0x800C8B5Cu) { // zMainMemCardSpaceQuery__Fv -> skip dialog No Memory Card
-            hle_log(out_log, out_cap, &pos, "[HLE] SKIP zMainMemCardSpaceQuery (step %u)\n", step);
+        if (cpu.pc == 0x800C8B5Cu) { // zMainMemCardSpaceQuery__Fv entry
+            hle_log(out_log, out_cap, &pos, "[HLE] SKIP zMainMemCardSpaceQuery entry (step %u)\n", step);
             cpu.gpr[3] = 0u;
             cpu.pc = cpu.lr;
             continue;
+        }
+        if (cpu.pc == 0x800C8BC4u) { // zMainMemCardSpaceQuery__Fv after bctrl -> full ABI unwind
+            hle_log(out_log, out_cap, &pos, "[HLE] SKIP zMainMemCardSpaceQuery unwind @ 0x800C8BC4 (step %u)\n", step);
+            uint32_t sp = cpu.gpr[1] & 0x01FFFFFFu;
+            const uint8_t *m = cpu.ram;
+            #define BE32(off) (((uint32_t)m[(off)]<<24)|((uint32_t)m[(off)+1]<<16)|((uint32_t)m[(off)+2]<<8)|(uint32_t)m[(off)+3])
+            for (int r = 23; r <= 31; r++) {
+                cpu.gpr[r] = BE32((sp + 0xDCu + (uint32_t)(r - 23) * 4u) & 0x01FFFFFFu);
+            }
+            cpu.lr = BE32((sp + 0x104u) & 0x01FFFFFFu);
+            #undef BE32
+            cpu.gpr[1] += 0x100u;
+            cpu.gpr[3] = 0u;
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc == 0x802690D0u) { // RpWorldCreate circular/empty list loop guard
+            static uint32_t rw_wc_spin = 0;
+            if (++rw_wc_spin >= 16u || cpu.gpr[3] == 0u) {
+                if (rw_wc_spin <= 18u) {
+                    hle_log(out_log, out_cap, &pos, "[HLE] SKIP RpWorldCreate list loop @ 0x802690D0 -> 0x80269120 (r3=0x%08X step=%u)\n", cpu.gpr[3], step);
+                }
+                rw_wc_spin = 0;
+                cpu.pc = 0x80269120u;
+                continue;
+            }
+        }
+        if (cpu.pc == 0x80269CD4u) { // WorldDeInitAtomicExt circular/null list loop guard
+            static uint32_t rw_da_spin = 0;
+            if (++rw_da_spin >= 16u || cpu.gpr[29] == 0u) {
+                static int da_logged = 0; if (!da_logged) { da_logged = 1;
+                    hle_log(out_log, out_cap, &pos, "[HLE] SKIP WorldDeInitAtomicExt list loop @ 0x80269CD4 -> 0x80269D44 (r29=0x%08X step=%u)\n", cpu.gpr[29], step);
+                }
+                rw_da_spin = 0;
+                cpu.pc = 0x80269D44u;
+                continue;
+            }
+        }
+        if (cpu.pc == 0x8006D684u) { // xSpacePartitionTree2D::clear free-list wrap guard
+            static uint32_t spt_spin = 0;
+            if (++spt_spin >= 512u) {
+                static int spt_logged = 0;
+                if (!spt_logged) {
+                    spt_logged = 1;
+                    hle_log(out_log, out_cap, &pos, "[HLE] SKIP xSpacePartitionTree2D::clear wrap @ 0x8006D684 -> 0x8006D698 (r5=0x%08X r6=0x%08X step=%u)\n", cpu.gpr[5], cpu.gpr[6], step);
+                }
+                spt_spin = 0;
+                cpu.pc = 0x8006D698u;
+                continue;
+            }
+        }
+        if (cpu.pc == 0x80208174u) { // PPCSync (sc; blr) -> no-op
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc == 0x8026A114u) { // RpWorldRemove* circular/null list loop guard
+            static uint32_t rw_rc_spin = 0;
+            if (++rw_rc_spin >= 16u) {
+                static int rc_logged = 0;
+                if (!rc_logged) {
+                    rc_logged = 1;
+                    hle_log(out_log, out_cap, &pos, "[HLE] SKIP 0x8026A114 list loop -> 0x8026A170 (step=%u)\n", step);
+                }
+                rw_rc_spin = 0;
+                cpu.pc = 0x8026A170u;
+                continue;
+            }
+        }
+        if (cpu.pc == 0x8026AEC0u) { // RpWorldRemoveLight circular/null list loop guard
+            static uint32_t rw_rl_spin = 0;
+            if (++rw_rl_spin >= 16u || cpu.gpr[28] == 0u) {
+                static int rl_logged = 0;
+                if (!rl_logged) {
+                    rl_logged = 1;
+                    hle_log(out_log, out_cap, &pos, "[HLE] SKIP RpWorldRemoveLight list loop @ 0x8026AEC0 -> 0x8026AF1C (r28=0x%08X step=%u)\n", cpu.gpr[28], step);
+                }
+                rw_rl_spin = 0;
+                cpu.pc = 0x8026AF1Cu;
+                continue;
+            }
+        }
+        if (cpu.pc == 0x80285F50u) { // RwCameraShowRaster probe
+            static uint32_t rw_sr = 0;
+            if (++rw_sr <= 5u) {
+                hle_log(out_log, out_cap, &pos, "[HLE] HIT RwCameraShowRaster #%u (step %u)\n", rw_sr, step);
+            }
+        }
+        if (cpu.pc == 0x8021C198u) { // GXDrawDone entry -> instant GPU done!
+            static uint32_t gx_dd = 0;
+            if (++gx_dd <= 5u) {
+                hle_log(out_log, out_cap, &pos, "[HLE] HIT GXDrawDone #%u (step %u)\n", gx_dd, step);
+            }
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc == 0x8021C1CCu) { // GXDrawDone mid-call -> instant GPU done unwind
+            static uint32_t gx_ddm = 0;
+            if (++gx_ddm <= 5u) {
+                hle_log(out_log, out_cap, &pos, "[HLE] SKIP GXDrawDone wait @ 0x8021C1CC #%u (step %u)\n", gx_ddm, step);
+            }
+            if (0u > 0u) {
+                uint32_t sp = cpu.gpr[1] & 0x01FFFFFFu;
+                const uint8_t *m = cpu.ram;
+                uint32_t lr_off = (sp + 0u + 4u) & 0x01FFFFFFu;
+                cpu.lr = ((uint32_t)m[lr_off]<<24)|((uint32_t)m[lr_off+1]<<16)|((uint32_t)m[lr_off+2]<<8)|(uint32_t)m[lr_off+3];
+                cpu.gpr[1] += 0u;
+            }
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc == 0x80229D74u) { // SelectThread idle -> dump call stack & stop cleanly
+            uint32_t sp = cpu.gpr[1] & 0x01FFFFFFu;
+            const uint8_t *m = cpu.ram;
+            #define BE32(off) (((uint32_t)m[(off)]<<24)|((uint32_t)m[(off)+1]<<16)|((uint32_t)m[(off)+2]<<8)|(uint32_t)m[(off)+3])
+            for (uint32_t i = 0; i < 20; i++) {
+                uint32_t idx = (pc_ridx - 20u + i) & 31u;
+                hle_log(out_log, out_cap, &pos, "[HLE]   pc[-%u]=0x%08X\n", 20u - i, pc_ring[idx]);
+            }
+            hle_log(out_log, out_cap, &pos, "[HLE] SLEEP @ SelectThread(0x80229D74) step=%u lr=0x%08X r30=0x%08X r31=0x%08X sp=0x%08X\n",
+                    step, cpu.lr, cpu.gpr[30], cpu.gpr[31], cpu.gpr[1]);
+            for (uint32_t i = 0; i < 6 && sp > 0 && sp < 0x017FF000u; i++) {
+                uint32_t back = BE32(sp);
+                uint32_t ret = (back > 0 && back < 0x017FF000u) ? BE32((back + 4u) & 0x01FFFFFFu) : 0u;
+                hle_log(out_log, out_cap, &pos, "[HLE]   bt[%u] sp=0x%08X back=0x%08X ret=0x%08X\n", i, 0x80000000u | sp, back, ret);
+                if (back < 0x80000000u || back >= 0x81800000u) break;
+                sp = back & 0x01FFFFFFu;
+            }
+            #undef BE32
+            break;
         }
         if (cpu.pc == 0x8028BC74u) { // _rwFrameSyncDirty entry -> no-op
             static int fsd_cnt = 0;
@@ -530,9 +666,14 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
             continue;
         }
         if (cpu.pc == 0x00000000u && before_pc != 0u && !(before_pc >= 0x802801A0u && before_pc <= 0x8029FFFFu)) {
-            hle_log(out_log, out_cap, &pos, "[HLE] NULL call from=0x%08X LR=0x%08X step=%u\n", before_pc, cpu.lr, step);
+            {
+                static uint32_t seen_null[128]; static int n_seen = 0; int dup = 0;
+                for (int i = 0; i < n_seen; i++) if (seen_null[i] == before_pc) { dup = 1; break; }
+                if (!dup && n_seen < 128) seen_null[n_seen++] = before_pc;
+                if (0 && !dup) hle_log(out_log, out_cap, &pos, "[HLE] NULL call from=0x%08X LR=0x%08X step=%u\n", before_pc, cpu.lr, step);
+            }
         }
-        if (cpu.pc == 0x00000000u && before_pc != 0u && null_calls < 1000) {
+        if (cpu.pc == 0x00000000u && before_pc != 0u && null_calls < 100000) {
             null_calls++;
             cpu.exception = 0;
             if (cpu.lr == 0x00000000u) {
@@ -543,6 +684,7 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
             continue;
         }
         if (!ok || cpu.exception) {
+            /* stop_ring */ for (uint32_t ri = 0; ri < 12; ri++) hle_log(out_log, out_cap, &pos, "[HLE]   stop_pc[-%u]=0x%08X\n", 12u - ri, pc_ring[(pc_ridx - 12u + ri) & 31u]);
             hle_log(out_log, out_cap, &pos, "[HLE] STOP pc=0x%08X from=0x%08X ok=%d exc=%u step=%u\n",
                     cpu.pc, before_pc, ok, (unsigned)cpu.exception, step);
             break;

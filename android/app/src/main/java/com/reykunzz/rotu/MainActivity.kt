@@ -23,8 +23,9 @@ class MainActivity : AppCompatActivity() {
     ) { uri: Uri? ->
         if (uri != null) {
             persistPermission(uri)
-            selectedDiscUri = uri
-            if (getDisplayName(uri)?.endsWith(".dol", ignoreCase = true) == true) {
+            val pickedName = getDisplayName(uri) ?: uri.lastPathSegment ?: "file"
+            if (pickedName.endsWith(".dol", ignoreCase = true)) {
+                prefs.edit().putString("dol_name", pickedName).apply()
                 thread {
                     runCatching {
                         contentResolver.openInputStream(uri)?.use { input ->
@@ -32,6 +33,12 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
+            } else {
+                selectedDiscUri = uri
+                prefs.edit()
+                    .putString("disc_uri", uri.toString())
+                    .putString("disc_name", pickedName)
+                    .apply()
             }
             inspectSelectedDisc(uri)
         }
@@ -82,6 +89,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         loadSettings()
+        restoreSavedDisc()
         refreshRuntimeStatus()
         tryAutoLoadSavedModule()
 
@@ -114,6 +122,24 @@ class MainActivity : AppCompatActivity() {
                 intent.putExtra("module_path", modFile.absolutePath)
             }
             startActivity(intent)
+        }
+    }
+
+    private fun restoreSavedDisc() {
+        val savedUriStr = prefs.getString("disc_uri", null)
+        val savedDiscName = prefs.getString("disc_name", null)
+        val dolFile = File(filesDir, "main.dol")
+        val lines = mutableListOf<String>()
+        if (!savedUriStr.isNullOrEmpty()) {
+            selectedDiscUri = Uri.parse(savedUriStr)
+            lines.add("Disc tersimpan: ${savedDiscName ?: savedUriStr}")
+        }
+        if (dolFile.exists()) {
+            val savedDolName = prefs.getString("dol_name", "main.dol")
+            lines.add("DOL tersimpan: $savedDolName (${dolFile.length() / 1024} KB)")
+        }
+        if (lines.isNotEmpty()) {
+            binding.tvDiscStatus.text = lines.joinToString("\n")
         }
     }
 
