@@ -268,6 +268,71 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
             cpu.pc = g_dvd_cb_ret_lr;
             continue;
         }
+        if (cpu.pc == 0x800C8B5Cu) { // zMainMemCardSpaceQuery__Fv -> skip dialog No Memory Card
+            hle_log(out_log, out_cap, &pos, "[HLE] SKIP zMainMemCardSpaceQuery (step %u)\n", step);
+            cpu.gpr[3] = 0u;
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc == 0x8028BC74u) { // _rwFrameSyncDirty entry -> no-op
+            static int fsd_cnt = 0;
+            if (++fsd_cnt <= 3) {
+                hle_log(out_log, out_cap, &pos, "[HLE] SKIP _rwFrameSyncDirty #%d (step %u)\n", fsd_cnt, step);
+            }
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc >= 0x8028BC98u && cpu.pc <= 0x8028BCA8u) { // exit _rwFrameSyncDirty loop
+            cpu.pc = 0x8028BCACu;
+            continue;
+        }
+        if (cpu.pc == 0x8028BB28u) { // FrameSyncHierarchy -> skip NULL loop sementara
+            static int fs_cnt = 0;
+            if (++fs_cnt <= 3) {
+                hle_log(out_log, out_cap, &pos, "[HLE] SKIP FrameSyncHierarchy #%d (step %u)\n", fs_cnt, step);
+            }
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc == 0x802865DCu) { // MallocWrapper di loop luar
+            static int rw_m_cnt = 0;
+            uint32_t raw_sz = (cpu.gpr[3] >= 0x80000000u) ? cpu.gpr[4] : cpu.gpr[3];
+            uint32_t sz = (raw_sz + 31u) & ~31u;
+            if (sz == 0) sz = 32u;
+            uint32_t alloc_out = 0u;
+            if (sz > 0x00800000u) sz = 64u * 1024u;
+            if (g_rw_heap + sz < 0x81700000u) {
+                alloc_out = g_rw_heap;
+                uint32_t phys = alloc_out & 0x01FFFFFFu;
+                if (phys + sz <= 0x01800000u) memset(cpu.ram + phys, 0, sz);
+                g_rw_heap += sz;
+            }
+            if (++rw_m_cnt <= 5) {
+                hle_log(out_log, out_cap, &pos, "[HLE] MallocWrapper #%d r3=0x%08X r4=%u r5=%u -> 0x%08X\n",
+                        rw_m_cnt, cpu.gpr[3], cpu.gpr[4], cpu.gpr[5], alloc_out);
+            }
+            cpu.gpr[3] = alloc_out;
+            /* logged */
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc == 0x8028660Cu) { // FreeWrapper di loop luar
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc == 0x80287254u) { // Setelah bl _rwDeviceRegisterPlugin
+            hle_log(out_log, out_cap, &pos, "[HLE] _rwDeviceRegisterPlugin returned r3=0x%08X (step %u)\n", cpu.gpr[3], step);
+        }
+        if (cpu.pc == 0x802801A0u) {
+            hle_log(out_log, out_cap, &pos, "[HLE] HIT _rwMemoryClose LR=0x%08X (step %u)\n", cpu.lr, step);
+        }
+        if (cpu.pc >= 0x80220000u && cpu.pc <= 0x80285000u && step >= 795430u && step <= 795555u) {
+            static uint32_t last_dbg_lr = 0u;
+            if (cpu.lr != last_dbg_lr) {
+                last_dbg_lr = cpu.lr;
+                hle_log(out_log, out_cap, &pos, "[HLE] dbg pc=0x%08X lr=0x%08X r3=0x%08X (step %u)\n", cpu.pc, cpu.lr, cpu.gpr[3], step);
+            }
+        }
         if (cpu.pc == 0x8007B66Cu) { // iFileRead selesai sinkron -> clear g_iFileReadPending
             hle_wr32(cpu.ram, cpu.gpr[13] - 0x44ACu, 0u);
         }
@@ -464,10 +529,10 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
             cpu.pc = cpu.lr;
             continue;
         }
-        if (cpu.pc == 0x00000000u && before_pc != 0u && !(before_pc >= 0x80281C00u && before_pc <= 0x80281E60u)) {
+        if (cpu.pc == 0x00000000u && before_pc != 0u && !(before_pc >= 0x802801A0u && before_pc <= 0x8029FFFFu)) {
             hle_log(out_log, out_cap, &pos, "[HLE] NULL call from=0x%08X LR=0x%08X step=%u\n", before_pc, cpu.lr, step);
         }
-        if (cpu.pc == 0x00000000u && before_pc != 0u && null_calls < 200) {
+        if (cpu.pc == 0x00000000u && before_pc != 0u && null_calls < 1000) {
             null_calls++;
             cpu.exception = 0;
             if (cpu.lr == 0x00000000u) {
