@@ -8,6 +8,11 @@ add_subdirectory(${AURORA_SRC_DIR} ${CMAKE_BINARY_DIR}/aurora EXCLUDE_FROM_ALL)
 
 if(ANDROID)
   add_library(rotu_host SHARED src/rotu_host.c)
+  target_link_options(rotu_host PRIVATE
+    "-Wl,-u,SDL_main"
+    "-Wl,-u,JNI_OnLoad"
+    "-Wl,-u,Java_dev_encounter_aurora_AuroraSurface_nativeSetSurfaceReady"
+  )
 else()
   add_executable(rotu_host src/rotu_host.c)
 endif()

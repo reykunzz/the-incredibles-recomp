@@ -53,7 +53,8 @@ static void draw_frame(uint32_t frame) {
       GX_MAX_Z24);
 }
 
-int main(int argc, char* argv[]) {
+int aurora_main(int argc, char* argv[]) {
+  LOGI("aurora_main() started on Android!");
   const AuroraConfig config = {
       .appName = "Underminer Recomp",
       .logCallback = &rotu_log_callback,
