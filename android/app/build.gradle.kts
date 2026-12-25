@@ -13,7 +13,7 @@ android {
         minSdk = 28
         targetSdk = 34
         versionCode = 1
-        versionName = "0.9.0-ifile-copylog"
+        versionName = "0.9.0-gx-vi-bridge"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

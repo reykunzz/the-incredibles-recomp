@@ -12,6 +12,15 @@ typedef int (*rotu_dvd_read_cb_t)(const char* path, void* dst, uint32_t len, uin
 
 static rotu_dvd_open_cb_t g_dvd_open_cb = NULL;
 static rotu_dvd_read_cb_t g_dvd_read_cb = NULL;
+typedef void (*rotu_vi_retrace_cb_t)(void);
+typedef void (*rotu_gx_copy_disp_cb_t)(uint32_t xfb_va, uint32_t clear_fb);
+static rotu_vi_retrace_cb_t g_vi_retrace_cb = NULL;
+static rotu_gx_copy_disp_cb_t g_gx_copy_disp_cb = NULL;
+
+void rotu_hle_set_vi_gx_callbacks(rotu_vi_retrace_cb_t vi_cb, rotu_gx_copy_disp_cb_t gx_cb) {
+    g_vi_retrace_cb = vi_cb;
+    g_gx_copy_disp_cb = gx_cb;
+}
 static uint32_t g_rw_heap = 0x80800000u;
 
 #define MAX_DVD_SLOTS 64
@@ -343,14 +352,39 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
         }
         if (cpu.pc == 0x802A24BCu) { cpu.gpr[3] = 1u; cpu.pc = cpu.lr; continue; } // DVDClose
         if (cpu.pc == 0x802A4A18u || cpu.pc == 0x802A4A64u) { cpu.gpr[3] = 0u; cpu.pc = cpu.lr; continue; } // DVDGet*Status
+        if (cpu.pc == 0x8021D110u) { // GXCopyDisp -> bridge ke Aurora
+            static int gx_frames = 0;
+            gx_frames++;
+            if (gx_frames <= 5) {
+                hle_log(out_log, out_cap, &pos, "[HLE] GXCopyDisp #%d xfb=0x%08X clear=%u (step %u)\n",
+                        gx_frames, cpu.gpr[3], cpu.gpr[4], step);
+            }
+            if (g_gx_copy_disp_cb) g_gx_copy_disp_cb(cpu.gpr[3], cpu.gpr[4]);
+            cpu.pc = cpu.lr;
+            continue;
+        }
+        if (cpu.pc == 0x8022FA40u) { // VIConfigure
+            static int vi_cfg = 0;
+            if (++vi_cfg <= 2) {
+                hle_log(out_log, out_cap, &pos, "[HLE] VIConfigure(rmode=0x%08X) step=%u\n", cpu.gpr[3], step);
+            }
+        }
+        if (cpu.pc == 0x80230378u) { // VISetNextFrameBuffer
+            static int vi_fb = 0;
+            if (++vi_fb <= 2) {
+                hle_log(out_log, out_cap, &pos, "[HLE] VISetNextFrameBuffer(0x%08X) step=%u\n", cpu.gpr[3], step);
+            }
+        }
         if (cpu.pc == 0x8022F578u) {
             static int vi_ticks = 0;
             vi_ticks++;
             if (vi_ticks <= 5) {
                 hle_log(out_log, out_cap, &pos, "[HLE] VIWaitForRetrace tick #%d (step %u)\n", vi_ticks, step);
             }
-            if (vi_ticks >= 5) {
-                hle_log(out_log, out_cap, &pos, "[HLE] 5 VBlank ticks reached! Ready to hook DVD/GX/PAD.\n");
+            if (g_vi_retrace_cb) {
+                g_vi_retrace_cb();
+            } else if (vi_ticks >= 5) {
+                hle_log(out_log, out_cap, &pos, "[HLE] 5 VBlank ticks reached!\n");
                 break;
             }
             cpu.pc = cpu.lr;
