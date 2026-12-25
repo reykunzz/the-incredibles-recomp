@@ -30,7 +30,12 @@ static FILE* g_log_file = NULL;
 static bool g_dvd_ok = false;
 static bool g_files_ok = false;
 static bool g_mod_ok = false;
+static bool g_cpu_ok = false;
 static void* g_mod_handle = NULL;
+
+typedef const char* (*fn_str_t)(void);
+typedef uint32_t (*fn_u32_t)(void);
+typedef int (*fn_run_boot_t)(const uint8_t* dol, size_t sz, uint32_t max_steps, char* log, size_t cap);
 
 static void boot_log(const char* fmt, ...) {
   char buf[512];
@@ -76,13 +81,9 @@ static uint32_t probe_dvd_file(const char* path, bool dump_head) {
   }
   uint32_t len = fi.length;
   boot_log("[DVD] OK %s (%u bytes)", path, len);
-
   if (dump_head && len > 0) {
     uint8_t buf[96];
-    uint32_t to_read = len < 64 ? len : 64;
-    // DVDReadPrio membutuhkan ukuran kelipatan 32 byte
-    to_read = (to_read + 31u) & ~31u;
-    if (to_read > sizeof(buf)) to_read = 64;
+    uint32_t to_read = 64;
     memset(buf, 0, sizeof(buf));
     s32 got = DVDReadPrio(&fi, buf, (s32)to_read, 0, 2);
     if (got > 0) {
@@ -98,71 +99,98 @@ static uint32_t probe_dvd_file(const char* path, bool dump_head) {
   return len;
 }
 
+static uint8_t* read_entire_file(const char* path, size_t* out_sz) {
+  FILE* f = fopen(path, "rb");
+  if (!f) return NULL;
+  fseek(f, 0, SEEK_END);
+  long sz = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  if (sz <= 0) { fclose(f); return NULL; }
+  uint8_t* buf = (uint8_t*)malloc((size_t)sz);
+  if (!buf) { fclose(f); return NULL; }
+  size_t got = fread(buf, 1, (size_t)sz, f);
+  fclose(f);
+  if (got != (size_t)sz) { free(buf); return NULL; }
+  *out_sz = (size_t)sz;
+  return buf;
+}
+
 static void draw_frame(uint32_t frame) {
   uint8_t pulse = (uint8_t)(30 + ((frame * 2) % 90));
   GXColor color;
 
-  if (g_dvd_ok && g_files_ok && g_mod_ok) {
-    // CYAN/TOSKA: .rvz + in2.ini + BOOT.HIP + libGIQE78_recomp.so semuanya TERVERIFIKASI!
+  if (g_dvd_ok && g_files_ok && g_mod_ok && g_cpu_ok) {
+    // UNGU/MAGENTA: 4-in-1! .rvz + files + module + REAL ARM64 CPU OSInit/DVDInit DONE!
+    color = (GXColor){ .r = (uint8_t)(120 + pulse), .g = 24, .b = (uint8_t)(150 + pulse), .a = 255 };
+  } else if (g_dvd_ok && g_files_ok && g_mod_ok) {
+    // CYAN: .rvz + files + module OK (belum jalankan main.dol)
     color = (GXColor){ .r = 12, .g = (uint8_t)(120 + pulse), .b = (uint8_t)(145 + pulse), .a = 255 };
-  } else if (g_dvd_ok && g_mod_ok) {
-    // HIJAU: .rvz & modul OK, file probe belum lengkap
-    color = (GXColor){ .r = 16, .g = (uint8_t)(110 + pulse), .b = 48, .a = 255 };
   } else {
-    // MERAH/ORANYE: ada yang gagal
     color = (GXColor){ .r = (uint8_t)(110 + pulse / 2), .g = (uint8_t)(28 + pulse / 6), .b = 18, .a = 255 };
   }
 
   GXSetCopyClear(color, GX_MAX_Z24);
 }
 
-typedef const char* (*fn_str_t)(void);
-typedef uint32_t (*fn_u32_t)(void);
-
 int aurora_main(int argc, char* argv[]) {
   const char* disc_path = NULL;
   const char* module_path = NULL;
+  const char* dol_path = NULL;
   const char* log_path = NULL;
 
   for (int i = 1; i + 1 < argc; i++) {
     if (strcmp(argv[i], "--disc") == 0) disc_path = argv[++i];
     else if (strcmp(argv[i], "--module") == 0) module_path = argv[++i];
+    else if (strcmp(argv[i], "--dol") == 0) dol_path = argv[++i];
     else if (strcmp(argv[i], "--log") == 0) log_path = argv[++i];
   }
 
-  if (log_path && log_path[0]) {
-    g_log_file = fopen(log_path, "w");
-  }
-  boot_log("=== RotuHost v0.6.0-dvd-cpu-bridge ===");
+  if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
+  boot_log("=== RotuHost v0.7.0-cpu-boot-in-app ===");
 
   if (disc_path && disc_path[0]) {
     g_dvd_ok = aurora_dvd_open(disc_path);
-    if (g_dvd_ok) {
-      boot_log("[RVZ] Opened OK! Base FST entries: %d", (int)aurora_dvd_base_entry_count());
-    } else {
-      boot_log("[RVZ] aurora_dvd_open FAILED for %s", disc_path);
-    }
-  } else {
-    boot_log("[RVZ] Missing --disc argument");
+    boot_log("[RVZ] open=%d FST=%d", g_dvd_ok ? 1 : 0, g_dvd_ok ? (int)aurora_dvd_base_entry_count() : 0);
   }
 
+  fn_run_boot_t fn_boot = NULL;
   if (module_path && module_path[0]) {
     g_mod_handle = dlopen(module_path, RTLD_NOW);
     if (g_mod_handle) {
-      fn_str_t fn_info = (fn_str_t)dlsym(g_mod_handle, "rotu_get_module_info");
       fn_str_t fn_id = (fn_str_t)dlsym(g_mod_handle, "rotu_get_game_id");
       fn_u32_t fn_ep = (fn_u32_t)dlsym(g_mod_handle, "rotu_get_entry_point");
-      const char* info = fn_info ? fn_info() : "(no symbol)";
-      const char* gid = fn_id ? fn_id() : "(no symbol)";
-      uint32_t ep = fn_ep ? fn_ep() : 0u;
-      boot_log("[MOD] OK id=%s entry=0x%08X", gid, ep);
-      boot_log("[MOD] info=%s", info);
+      fn_boot = (fn_run_boot_t)dlsym(g_mod_handle, "rotu_hle_run_boot_mem");
+      boot_log("[MOD] OK id=%s entry=0x%08X hle=%s",
+               fn_id ? fn_id() : "?",
+               fn_ep ? fn_ep() : 0u,
+               fn_boot ? "YES" : "NO");
       g_mod_ok = true;
     } else {
       boot_log("[MOD] dlopen FAILED: %s", dlerror());
     }
+  }
+
+  if (g_mod_ok && fn_boot && dol_path && dol_path[0]) {
+    size_t dol_sz = 0;
+    uint8_t* dol_buf = read_entire_file(dol_path, &dol_sz);
+    if (dol_buf) {
+      boot_log("[CPU] Booting main.dol (%zu bytes) inside :game...", dol_sz);
+      char hle_log[2048];
+      int steps = fn_boot(dol_buf, dol_sz, 2000000u, hle_log, sizeof(hle_log));
+      free(dol_buf);
+      if (steps > 0) {
+        g_cpu_ok = true;
+        boot_log("[CPU] Returned %d steps", steps);
+        if (g_log_file) { fprintf(g_log_file, "%s", hle_log); fflush(g_log_file); }
+        ALOGI("%s", hle_log);
+      } else {
+        boot_log("[CPU] Boot failed (ret=%d)", steps);
+      }
+    } else {
+      boot_log("[CPU] Could not read --dol %s", dol_path);
+    }
   } else {
-    boot_log("[MOD] Missing --module argument");
+    boot_log("[CPU] Waiting for main.dol (import via Select Disc) + updated .so");
   }
 
   const AuroraConfig config = {
@@ -170,20 +198,18 @@ int aurora_main(int argc, char* argv[]) {
       .logCallback = &rotu_log_callback,
   };
   AuroraInfo initInfo = aurora_initialize(argc, argv, &config);
-  boot_log("[GFX] Aurora Vulkan/WebGPU OK (%ux%u)", initInfo.windowSize.width, initInfo.windowSize.height);
+  boot_log("[GFX] Aurora OK (%ux%u)", initInfo.windowSize.width, initInfo.windowSize.height);
 
   if (g_dvd_ok) {
     DVDInit();
     uint32_t ini_len = probe_dvd_file("/in2.ini", true);
     uint32_t boot_len = probe_dvd_file("/BOOT.HIP", false);
     g_files_ok = (ini_len > 0 && boot_len > 0);
-    boot_log("[DVD] Probe complete: files_ok=%d", g_files_ok ? 1 : 0);
   }
 
   bool exiting = false;
   bool paused = false;
   uint32_t frame = 0;
-
   while (!exiting) {
     const AuroraEvent* event = aurora_update();
     while (event != NULL && event->type != AURORA_NONE) {
@@ -196,7 +222,6 @@ int aurora_main(int argc, char* argv[]) {
       }
       ++event;
     }
-
     if (exiting || paused || !aurora_begin_frame()) continue;
     draw_frame(frame++);
     aurora_end_frame();

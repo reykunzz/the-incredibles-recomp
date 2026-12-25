@@ -24,6 +24,15 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) {
             persistPermission(uri)
             selectedDiscUri = uri
+            if (getDisplayName(uri)?.endsWith(".dol", ignoreCase = true) == true) {
+                thread {
+                    runCatching {
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            File(filesDir, "main.dol").outputStream().use { input.copyTo(it) }
+                        }
+                    }
+                }
+            }
             inspectSelectedDisc(uri)
         }
     }

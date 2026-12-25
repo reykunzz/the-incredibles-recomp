@@ -38,6 +38,12 @@ public class GameActivity extends SDLActivity {
             args.add(modulePath);
         }
 
+        java.io.File dolFile = new java.io.File(getFilesDir(), "main.dol");
+        if (dolFile.exists()) {
+            args.add("--dol");
+            args.add(dolFile.getAbsolutePath());
+        }
+
         args.add("--log");
         args.add(new java.io.File(getFilesDir(), "rotu_boot.log").getAbsolutePath());
 
