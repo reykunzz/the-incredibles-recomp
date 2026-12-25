@@ -132,28 +132,7 @@ static void draw_frame(uint32_t frame) {
   GXSetCopyClear(color, GX_MAX_Z24);
 }
 
-int aurora_main(int argc, char* argv[]) {
-  const char* disc_path = NULL;
-  const char* module_path = NULL;
-  const char* dol_path = NULL;
-  const char* log_path = NULL;
-
-  for (int i = 1; i + 1 < argc; i++) {
-    if (strcmp(argv[i], "--disc") == 0) disc_path = argv[++i];
-    else if (strcmp(argv[i], "--module") == 0) module_path = argv[++i];
-    else if (strcmp(argv[i], "--dol") == 0) dol_path = argv[++i];
-    else if (strcmp(argv[i], "--log") == 0) log_path = argv[++i];
-  }
-
-  if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
-  boot_log("=== RotuHost v0.8.0-dvd-hle-bridge ===");
-
-  if (disc_path && disc_path[0]) {
-    g_dvd_ok = aurora_dvd_open(disc_path);
-    boot_log("[RVZ] open=%d FST=%d", g_dvd_ok ? 1 : 0, g_dvd_ok ? (int)aurora_dvd_base_entry_count() : 0);
-  }
-
-  typedef void (*fn_set_dvd_t)(int (*open_cb)(const char*), int (*read_cb)(const char*, void*, uint32_t, uint32_t));
+typedef void (*fn_set_dvd_t)(int (*open_cb)(const char*), int (*read_cb)(const char*, void*, uint32_t, uint32_t));
 static int rotu_dvd_open_bridge(const char* path) {
   if (!path || !path[0]) return -1;
   DVDFileInfo fi;
@@ -191,7 +170,29 @@ static int rotu_dvd_read_bridge(const char* path, void* dst, uint32_t len, uint3
   DVDClose(&fi);
   return rd;
 }
-fn_run_boot_t fn_boot = NULL;
+
+int aurora_main(int argc, char* argv[]) {
+  const char* disc_path = NULL;
+  const char* module_path = NULL;
+  const char* dol_path = NULL;
+  const char* log_path = NULL;
+
+  for (int i = 1; i + 1 < argc; i++) {
+    if (strcmp(argv[i], "--disc") == 0) disc_path = argv[++i];
+    else if (strcmp(argv[i], "--module") == 0) module_path = argv[++i];
+    else if (strcmp(argv[i], "--dol") == 0) dol_path = argv[++i];
+    else if (strcmp(argv[i], "--log") == 0) log_path = argv[++i];
+  }
+
+  if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
+  boot_log("=== RotuHost v0.8.0-dvd-hle-bridge ===");
+
+  if (disc_path && disc_path[0]) {
+    g_dvd_ok = aurora_dvd_open(disc_path);
+    boot_log("[RVZ] open=%d FST=%d", g_dvd_ok ? 1 : 0, g_dvd_ok ? (int)aurora_dvd_base_entry_count() : 0);
+  }
+
+  fn_run_boot_t fn_boot = NULL;
 fn_set_dvd_t fn_set_dvd = NULL;
   if (module_path && module_path[0]) {
     g_mod_handle = dlopen(module_path, RTLD_NOW);
