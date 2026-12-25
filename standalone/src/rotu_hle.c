@@ -235,6 +235,15 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
             if (cpu.pc == 0x8022F578u && !(seen_sdk & 64u)) { seen_sdk |= 64u; hle_log(out_log, out_cap, &pos, "[HLE] HIT VIWaitForRetrace (step %u)\n", step); }
             if (cpu.pc == 0x8021D110u && !(seen_sdk & 128u)) { seen_sdk |= 128u; hle_log(out_log, out_cap, &pos, "[HLE] HIT GXCopyDisp (step %u)\n", step); }
         }
+        if (cpu.pc == 0x8004E118u) {
+            static int allpad_cnt = 0;
+            allpad_cnt++;
+            if (allpad_cnt <= 5) {
+                hle_log(out_log, out_cap, &pos, "[HLE] xPadUpdateAllPads #%d LR=0x%08X (step %u)\n", allpad_cnt, cpu.lr, step);
+            }
+            /* continue */
+        }
+        if (cpu.pc == 0x80228760u) { cpu.gpr[3] = 0u; cpu.pc = cpu.lr; continue; } // OSGetResetButtonState -> FALSE
         if (cpu.pc == 0x801ED364u && step > 703000u) {
             static int div_logs = 0;
             if (div_logs < 5) {
@@ -249,6 +258,9 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
             cpu.gpr[3] = 1u; // DVDReadAsyncPrio returns TRUE
             cpu.pc = g_dvd_cb_ret_lr;
             continue;
+        }
+        if (cpu.pc == 0x8007B66Cu) { // iFileRead selesai sinkron -> clear g_iFileReadPending
+            hle_wr32(cpu.ram, cpu.gpr[13] - 0x44ACu, 0u);
         }
         if (cpu.pc == 0x802A208Cu && g_dvd_open_cb) { // DVDConvertPathToEntrynum
             uint32_t pa = cpu.gpr[3] & 0x01FFFFFFu;

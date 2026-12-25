@@ -185,7 +185,7 @@ int aurora_main(int argc, char* argv[]) {
   }
 
   if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
-  boot_log("=== RotuHost v0.8.0-dvd-hle-bridge ===");
+  boot_log("=== RotuHost v0.9.0-ifile-copylog ===");
 
   if (disc_path && disc_path[0]) {
     g_dvd_ok = aurora_dvd_open(disc_path);

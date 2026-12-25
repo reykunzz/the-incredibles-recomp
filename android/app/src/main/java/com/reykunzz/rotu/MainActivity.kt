@@ -53,6 +53,25 @@ class MainActivity : AppCompatActivity() {
             val txt = runCatching { logFile.readText().trim() }.getOrNull()
             if (!txt.isNullOrEmpty()) {
                 binding.tvRuntimeStatus.text = txt
+                binding.tvRuntimeStatus.setOnClickListener {
+                    val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("RotuLog", binding.tvRuntimeStatus.text))
+                    android.widget.Toast.makeText(this, "Log disalin!", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                val parent = binding.tvRuntimeStatus.parent
+                if (parent is android.widget.LinearLayout && parent.findViewWithTag<android.view.View>("btn_copy_log") == null) {
+                    val btn = android.widget.Button(this).apply {
+                        tag = "btn_copy_log"
+                        text = "Salin Log"
+                        setOnClickListener {
+                            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("RotuLog", binding.tvRuntimeStatus.text))
+                            android.widget.Toast.makeText(this@MainActivity, "Log disalin!", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    val idx = parent.indexOfChild(binding.tvRuntimeStatus)
+                    parent.addView(btn, idx + 1)
+                }
             }
         }
     }
