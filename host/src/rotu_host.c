@@ -206,7 +206,7 @@ typedef void (*fn_set_gx_fifo_t)(void (*cb)(uint32_t, uint32_t));
 typedef struct {
   float x[4], y[4], u[4], v[4];
 } RotuFifoQuad;
-static RotuFifoQuad g_fifo_quads[16];
+static RotuFifoQuad g_fifo_quads[1024];
 static uint32_t g_fifo_quad_count = 0;
 static uint32_t g_fifo_state = 0; /* 0=idle, 1=wait_nverts, 2=read_verts */
 static uint32_t g_fifo_nverts = 0;
@@ -224,7 +224,7 @@ static float rotu_decode_fifo_f32(uint32_t bits) {
 static void rotu_gx_fifo_bridge(uint32_t size, uint32_t value) {
   if (size == 1u) {
     uint8_t cmd = (uint8_t)(value & 0xFFu);
-    if (cmd == 0x98u) { /* GX_TRIANGLESTRIP */
+    if (cmd == 0x98u || cmd == 0x80u) { /* GX_TRIANGLESTRIP / GX_QUADS */
       g_fifo_state = 1u;
       g_fifo_fidx = 0u;
     } else if (cmd == 0x61u || cmd == 0x08u || cmd == 0x10u) {
@@ -241,7 +241,7 @@ static void rotu_gx_fifo_bridge(uint32_t size, uint32_t value) {
   if (size == 4u && g_fifo_state == 2u) {
     if (g_fifo_fidx < 16u) g_fifo_raw[g_fifo_fidx++] = value;
     if (g_fifo_fidx == 16u) {
-      if (g_fifo_quad_count < 16u) {
+      if (g_fifo_quad_count < 1024u) {
         RotuFifoQuad* q = &g_fifo_quads[g_fifo_quad_count++];
         for (int i = 0; i < 4; i++) {
           q->x[i] = rotu_decode_fifo_f32(g_fifo_raw[i * 4 + 0]);
@@ -267,7 +267,7 @@ static void rotu_replay_fifo_quads(void) {
   GXSetNumTevStages(1);
   GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
   GXSetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
-  const uint32_t n = g_fifo_quad_count > 4u ? 4u : g_fifo_quad_count;
+  const uint32_t n = g_fifo_quad_count > 256u ? 256u : g_fifo_quad_count;
   for (uint32_t i = 0; i < n; i++) {
     const RotuFifoQuad* q = &g_fifo_quads[i];
     GXBegin(GX_TRIANGLESTRIP, GX_VTXFMT1, 4);
@@ -359,7 +359,7 @@ int aurora_main(int argc, char* argv[]) {
   }
 
   if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
-  boot_log("=== RotuHost v0.9.8-dvd-subdir-lookup ===");
+  boot_log("=== RotuHost v0.9.9-gx-fifo-1024 ===");
 
   if (disc_path && disc_path[0]) {
     g_dvd_ok = aurora_dvd_open(disc_path);
