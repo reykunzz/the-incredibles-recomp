@@ -133,39 +133,57 @@ static void draw_frame(uint32_t frame) {
 }
 
 typedef void (*fn_set_dvd_t)(int (*open_cb)(const char*), int (*read_cb)(const char*, void*, uint32_t, uint32_t));
-static int rotu_dvd_open_bridge(const char* path) {
-  if (!path || !path[0]) return -1;
-  DVDFileInfo fi;
-  memset(&fi, 0, sizeof(fi));
-  if (DVDOpen((char*)path, &fi)) {
-    uint32_t len = fi.length;
-    DVDClose(&fi);
-    return (int)len;
-  }
-  char lower[128] = {0};
-  for (int i = 0; i < 127 && path[i]; i++) {
-    char c = path[i];
+static uint32_t g_dvd_resolve_logs = 0;
+static bool rotu_try_open_case(const char* cand, DVDFileInfo* fi) {
+  memset(fi, 0, sizeof(*fi));
+  if (DVDOpen((char*)cand, fi)) return true;
+  char lower[160] = {0};
+  for (int i = 0; i < 159 && cand[i]; i++) {
+    char c = cand[i];
     lower[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
   }
-  if (DVDOpen(lower, &fi)) {
-    uint32_t len = fi.length;
-    DVDClose(&fi);
-    return (int)len;
+  memset(fi, 0, sizeof(*fi));
+  return DVDOpen(lower, fi);
+}
+static bool rotu_try_dvd_open(const char* path, DVDFileInfo* fi, bool log_hit) {
+  if (!path || !path[0]) return false;
+  if (rotu_try_open_case(path, fi)) return true;
+  const char* base = (path[0] == '/') ? path + 1 : path;
+  if (base[0] && base[1] && !strchr(base, '/')) {
+    char cand[160];
+    snprintf(cand, sizeof(cand), "/%c%c/%s", base[0], base[1], base);
+    if (rotu_try_open_case(cand, fi)) {
+      if (log_hit && g_dvd_resolve_logs < 16u) {
+        g_dvd_resolve_logs++;
+        boot_log("[DVD] RESOLVED '%s' -> '%s' (%u bytes)", path, cand, fi->length);
+      }
+      return true;
+    }
+    const char* dirs[] = { "MN", "PL", "UT", "UI", "BOOT", "boot", "GLOBAL", "global", "ASSETS", "assets", NULL };
+    for (int d = 0; dirs[d]; d++) {
+      snprintf(cand, sizeof(cand), "/%s/%s", dirs[d], base);
+      if (rotu_try_open_case(cand, fi)) {
+        if (log_hit && g_dvd_resolve_logs < 16u) {
+          g_dvd_resolve_logs++;
+          boot_log("[DVD] RESOLVED '%s' -> '%s' (%u bytes)", path, cand, fi->length);
+        }
+        return true;
+      }
+    }
   }
-  return -1;
+  return false;
+}
+static int rotu_dvd_open_bridge(const char* path) {
+  DVDFileInfo fi;
+  if (!rotu_try_dvd_open(path, &fi, true)) return -1;
+  uint32_t len = fi.length;
+  DVDClose(&fi);
+  return (int)len;
 }
 static int rotu_dvd_read_bridge(const char* path, void* dst, uint32_t len, uint32_t offset) {
   if (!path || !dst || len == 0) return -1;
   DVDFileInfo fi;
-  memset(&fi, 0, sizeof(fi));
-  if (!DVDOpen((char*)path, &fi)) {
-    char lower[128] = {0};
-    for (int i = 0; i < 127 && path[i]; i++) {
-      char c = path[i];
-      lower[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
-    }
-    if (!DVDOpen(lower, &fi)) return -1;
-  }
+  if (!rotu_try_dvd_open(path, &fi, false)) return -1;
   int rd = DVDReadPrio(&fi, dst, (s32)len, (s32)offset, 2);
   DVDClose(&fi);
   return rd;
@@ -341,7 +359,7 @@ int aurora_main(int argc, char* argv[]) {
   }
 
   if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
-  boot_log("=== RotuHost v0.9.7-clean-bg-texprobe ===");
+  boot_log("=== RotuHost v0.9.8-dvd-subdir-lookup ===");
 
   if (disc_path && disc_path[0]) {
     g_dvd_ok = aurora_dvd_open(disc_path);

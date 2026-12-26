@@ -13,7 +13,7 @@ android {
         minSdk = 28
         targetSdk = 34
         versionCode = 1
-        versionName = "0.9.7-clean-bg-texprobe"
+        versionName = "0.9.8-dvd-subdir-lookup"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
