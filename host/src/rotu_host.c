@@ -233,6 +233,8 @@ static uint32_t g_fifo_state = 0; /* 0=idle, 1=wait_nverts, 2=read_verts */
 static uint32_t g_fifo_nverts = 0;
 static uint32_t g_fifo_fidx = 0;
 static uint32_t g_fifo_raw[16];
+static uint32_t g_fraw_snap[16];
+static int g_fraw_ok = 0;
 
 static float rotu_decode_fifo_f32(uint32_t bits) {
   if (bits == 0x59800000u) return 1.0f;
@@ -262,6 +264,7 @@ static void rotu_gx_fifo_bridge(uint32_t size, uint32_t value) {
   if (size == 4u && g_fifo_state == 2u) {
     if (g_fifo_fidx < 16u) g_fifo_raw[g_fifo_fidx++] = value;
     if (g_fifo_fidx == 16u) {
+      if (!g_fraw_ok) { g_fraw_ok = 1; memcpy(g_fraw_snap, g_fifo_raw, sizeof(g_fraw_snap)); }
       if (g_fifo_quad_count < 1024u) {
         RotuFifoQuad* q = &g_fifo_quads[g_fifo_quad_count++];
         for (int i = 0; i < 4; i++) {
@@ -281,7 +284,17 @@ static void rotu_replay_fifo_quads(void) {
   const uint32_t cnt = g_fifo_quad_draw_count ? g_fifo_quad_draw_count : g_fifo_quad_count;
   if (cnt == 0u) return;
   static int logged_q = 0;
-  if (!logged_q) { logged_q = 1; boot_log("[GFX] Q0=(%.2f,%.2f uv=%.2f,%.2f) Q1=(%.2f,%.2f uv=%.2f,%.2f) cnt=%u", src[0].x[0], src[0].y[0], src[0].u[0], src[0].v[0], cnt>1?src[1].x[0]:0.0f, cnt>1?src[1].y[0]:0.0f, cnt>1?src[1].u[0]:0.0f, cnt>1?src[1].v[0]:0.0f, cnt); }
+  if (!logged_q) {
+    logged_q = 1;
+    uint32_t nz = 0;
+    for (uint32_t k = 0; k < cnt; k++) {
+      if (src[k].x[0]!=src[k].x[1] || src[k].x[0]!=src[k].x[2] || src[k].y[0]!=src[k].y[1] || src[k].y[0]!=src[k].y[2]) nz++;
+    }
+    boot_log("[GFX] FRAW0: %08X %08X %08X %08X %08X %08X %08X %08X", g_fraw_snap[0],g_fraw_snap[1],g_fraw_snap[2],g_fraw_snap[3],g_fraw_snap[4],g_fraw_snap[5],g_fraw_snap[6],g_fraw_snap[7]);
+    boot_log("[GFX] FRAW1: %08X %08X %08X %08X %08X %08X %08X %08X", g_fraw_snap[8],g_fraw_snap[9],g_fraw_snap[10],g_fraw_snap[11],g_fraw_snap[12],g_fraw_snap[13],g_fraw_snap[14],g_fraw_snap[15]);
+    boot_log("[GFX] QBOX: nz=%u/%u q0=(%.2f,%.2f)(%.2f,%.2f)(%.2f,%.2f)(%.2f,%.2f)", nz, cnt, src[0].x[0],src[0].y[0],src[0].x[1],src[0].y[1],src[0].x[2],src[0].y[2],src[0].x[3],src[0].y[3]);
+  }
+  { Mtx44 idp = {{1,0,0,0},{0,1,0,0},{0,0,1,0},{0,0,0,1}}; Mtx idm = {{1,0,0,0},{0,1,0,0},{0,0,1,0}}; GXSetViewport(0,0,640,480,0,1); GXSetProjection(idp, GX_ORTHOGRAPHIC); GXLoadPosMtxImm(idm, GX_PNMTX0); GXSetCurrentMtx(GX_PNMTX0); }
   GXSetScissor(0, 0, 640, 480);
   GXSetCullMode(GX_CULL_NONE);
   GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
@@ -394,7 +407,7 @@ int aurora_main(int argc, char* argv[]) {
   }
 
   if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
-  boot_log("=== RotuHost v0.10.1-gx-visibility-fix ===");
+  boot_log("=== RotuHost v0.10.2-fifo-raw-mtx ===");
 
   if (disc_path && disc_path[0]) {
     g_dvd_ok = aurora_dvd_open(disc_path);
