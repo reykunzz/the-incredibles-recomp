@@ -25,6 +25,12 @@ void rotu_hle_set_gx_fifo_cb(rotu_gx_fifo_cb_t cb) {
     g_gx_fifo_cb = cb;
 }
 
+typedef void (*rotu_pad_cb_t)(uint16_t* buttons, int8_t* stick_x, int8_t* stick_y);
+static rotu_pad_cb_t g_pad_cb = NULL;
+void rotu_hle_set_pad_cb(rotu_pad_cb_t cb) {
+    g_pad_cb = cb;
+}
+
 typedef void (*rotu_gx_state_cb_t)(uint32_t op, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
 static rotu_gx_state_cb_t g_gx_state_cb = NULL;
 static uint32_t gxd_proj = 0, gxd_mtx = 0, gxd_vp = 0, gxd_vdesc = 0, gxd_vfmt = 0;
@@ -514,7 +520,7 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
             }
             /* continue */
         }
-        if (cpu.pc == 0x8022C5CCu) { static uint32_t pc_n=0; pc_n++; uint32_t b=cpu.gpr[3]-0x80000000u; if (b+48u<=0x01800000u) { memset(&cpu.ram[b],0,48); uint16_t btn=0; if ((pc_n>=1500u&&pc_n<=1530u)||(pc_n>=3000u&&pc_n<=3030u)) btn=0x1000u; else if ((pc_n>=2200u&&pc_n<=2230u)||(pc_n>=3500u&&pc_n<=3530u)) btn=0x0100u; cpu.ram[b]=(uint8_t)(btn>>8); cpu.ram[b+1]=(uint8_t)(btn&0xFFu); cpu.ram[b+10]=0u; cpu.ram[b+22]=0xFFu; cpu.ram[b+34]=0xFFu; cpu.ram[b+46]=0xFFu; } if (pc_n==1u||pc_n==1500u||pc_n==2200u) hle_log(out_log,out_cap,&pos,"[HLE] PADRead #%u (step %u)\n",pc_n,step); cpu.gpr[3]=0u; cpu.pc=cpu.lr; continue; }
+        if (cpu.pc == 0x8022C5CCu) { static uint32_t pc_n=0; pc_n++; uint32_t b=cpu.gpr[3]-0x80000000u; if (b+48u<=0x01800000u) { memset(&cpu.ram[b],0,48); uint16_t btn=0; if ((pc_n>=1500u&&pc_n<=1530u)||(pc_n>=3000u&&pc_n<=3030u)) btn=0x1000u; else if ((pc_n>=2200u&&pc_n<=2230u)||(pc_n>=3500u&&pc_n<=3530u)) btn=0x0100u; int8_t sx=0, sy=0; if (g_pad_cb) { uint16_t lb=0; g_pad_cb(&lb,&sx,&sy); btn |= lb; } cpu.ram[b]=(uint8_t)(btn>>8); cpu.ram[b+1]=(uint8_t)(btn&0xFFu); cpu.ram[b+2]=(uint8_t)sx; cpu.ram[b+3]=(uint8_t)sy; cpu.ram[b+10]=0u; cpu.ram[b+22]=0xFFu; cpu.ram[b+34]=0xFFu; cpu.ram[b+46]=0xFFu; } if (pc_n==1u||pc_n==1500u||pc_n==2200u) hle_log(out_log,out_cap,&pos,"[HLE] PADRead #%u (step %u)\n",pc_n,step); cpu.gpr[3]=0u; cpu.pc=cpu.lr; continue; }
         if (cpu.pc == 0x80228760u) { cpu.gpr[3] = 0u; cpu.pc = cpu.lr; continue; } // OSGetResetButtonState -> FALSE
         if (cpu.pc == 0x801ED364u && step > 703000u) {
             static int div_logs = 0;

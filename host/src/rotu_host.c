@@ -208,6 +208,27 @@ typedef struct {
 } RotuFifoQuad;
 static RotuFifoQuad g_fifo_quads[1024];
 static uint32_t g_fifo_quad_count = 0;
+static RotuFifoQuad g_fifo_quads_draw[1024];
+static uint32_t g_fifo_quad_draw_count = 0;
+typedef void (*fn_set_pad_t)(void (*cb)(uint16_t*, int8_t*, int8_t*));
+static void rotu_pad_bridge(uint16_t* buttons, int8_t* sx, int8_t* sy) {
+  uint16_t b = 0; int8_t x = 0, y = 0;
+  const bool* k = SDL_GetKeyboardState(NULL);
+  if (k) {
+    if (k[SDL_SCANCODE_RETURN]) b |= 0x1000u;
+    if (k[SDL_SCANCODE_SPACE] || k[SDL_SCANCODE_Z]) b |= 0x0100u;
+    if (k[SDL_SCANCODE_X]) b |= 0x0200u;
+    if (k[SDL_SCANCODE_C]) b |= 0x0400u;
+    if (k[SDL_SCANCODE_V]) b |= 0x0800u;
+    if (k[SDL_SCANCODE_LEFT])  { b |= 0x0001u; x = -100; }
+    if (k[SDL_SCANCODE_RIGHT]) { b |= 0x0002u; x =  100; }
+    if (k[SDL_SCANCODE_DOWN])  { b |= 0x0004u; y = -100; }
+    if (k[SDL_SCANCODE_UP])    { b |= 0x0008u; y =  100; }
+  }
+  if (buttons) *buttons = b;
+  if (sx) *sx = x;
+  if (sy) *sy = y;
+}
 static uint32_t g_fifo_state = 0; /* 0=idle, 1=wait_nverts, 2=read_verts */
 static uint32_t g_fifo_nverts = 0;
 static uint32_t g_fifo_fidx = 0;
@@ -256,7 +277,9 @@ static void rotu_gx_fifo_bridge(uint32_t size, uint32_t value) {
 }
 
 static void rotu_replay_fifo_quads(void) {
-  if (g_fifo_quad_count == 0u) return;
+  const RotuFifoQuad* src = g_fifo_quad_draw_count ? g_fifo_quads_draw : g_fifo_quads;
+  const uint32_t cnt = g_fifo_quad_draw_count ? g_fifo_quad_draw_count : g_fifo_quad_count;
+  if (cnt == 0u) return;
   GXClearVtxDesc();
   GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
   GXSetVtxDesc(GX_VA_CLR0, GX_DIRECT);
@@ -267,13 +290,19 @@ static void rotu_replay_fifo_quads(void) {
   GXSetNumTevStages(1);
   GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
   GXSetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
-  const uint32_t n = g_fifo_quad_count > 256u ? 256u : g_fifo_quad_count;
+  const uint32_t n = cnt > 256u ? 256u : cnt;
   for (uint32_t i = 0; i < n; i++) {
-    const RotuFifoQuad* q = &g_fifo_quads[i];
+    const RotuFifoQuad* q = &src[i];
     GXBegin(GX_TRIANGLESTRIP, GX_VTXFMT1, 4);
     for (int v = 0; v < 4; v++) {
-      GXPosition3f32(q->x[v] * 2.0f - 1.0f, q->y[v] * 2.0f - 1.0f, 0.0f);
-      GXColor4u8(40, 160, 255, 64);
+      float px = q->x[v] * 2.0f - 1.0f, py = q->y[v] * 2.0f - 1.0f;
+      if (px < -2.0f) px = -2.0f; else if (px > 2.0f) px = 2.0f;
+      if (py < -2.0f) py = -2.0f; else if (py > 2.0f) py = 2.0f;
+      uint8_t cr = (uint8_t)((q->u[v] >= 0.0f && q->u[v] <= 1.0f) ? (q->u[v] * 255.0f) : (80 + (i * 17u) % 160u));
+      uint8_t cg = (uint8_t)((q->v[v] >= 0.0f && q->v[v] <= 1.0f) ? (q->v[v] * 255.0f) : (120 + (i * 29u) % 120u));
+      uint8_t cb = (uint8_t)(160u + ((i * 13u) & 63u));
+      GXPosition3f32(px, py, 0.0f);
+      GXColor4u8(cr, cg, cb, 180);
     }
     GXEnd();
   }
@@ -359,7 +388,7 @@ int aurora_main(int argc, char* argv[]) {
   }
 
   if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
-  boot_log("=== RotuHost v0.9.9-gx-fifo-1024 ===");
+  boot_log("=== RotuHost v0.10.0-live-render-pad ===");
 
   if (disc_path && disc_path[0]) {
     g_dvd_ok = aurora_dvd_open(disc_path);
@@ -396,6 +425,8 @@ fn_set_dvd_t fn_set_dvd = NULL;
     if (fn_set_vi_gx) {
       fn_set_vi_gx(rotu_vi_retrace_bridge, rotu_gx_copy_disp_bridge);
       fn_set_gx_state_t fn_set_gx_state = (fn_set_gx_state_t)dlsym(g_mod_handle, "rotu_hle_set_gx_state_cb");
+      fn_set_pad_t fn_set_pad = (fn_set_pad_t)dlsym(g_mod_handle, "rotu_hle_set_pad_cb");
+      if (fn_set_pad) { fn_set_pad(rotu_pad_bridge); boot_log("[PAD] Live input bridge connected"); }
       if (fn_set_gx_state) {
         g_aurora_ready = true;
         fn_set_gx_state(rotu_gx_state_bridge);
