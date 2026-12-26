@@ -514,6 +514,7 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
             }
             /* continue */
         }
+        if (cpu.pc == 0x8022C5CCu) { static uint32_t pc_n=0; pc_n++; uint32_t b=cpu.gpr[3]-0x80000000u; if (b+48u<=0x01800000u) { memset(&cpu.ram[b],0,48); uint16_t btn=0; if ((pc_n>=1500u&&pc_n<=1530u)||(pc_n>=3000u&&pc_n<=3030u)) btn=0x1000u; else if ((pc_n>=2200u&&pc_n<=2230u)||(pc_n>=3500u&&pc_n<=3530u)) btn=0x0100u; cpu.ram[b]=(uint8_t)(btn>>8); cpu.ram[b+1]=(uint8_t)(btn&0xFFu); cpu.ram[b+10]=0u; cpu.ram[b+22]=0xFFu; cpu.ram[b+34]=0xFFu; cpu.ram[b+46]=0xFFu; } if (pc_n==1u||pc_n==1500u||pc_n==2200u) hle_log(out_log,out_cap,&pos,"[HLE] PADRead #%u (step %u)\n",pc_n,step); cpu.gpr[3]=0u; cpu.pc=cpu.lr; continue; }
         if (cpu.pc == 0x80228760u) { cpu.gpr[3] = 0u; cpu.pc = cpu.lr; continue; } // OSGetResetButtonState -> FALSE
         if (cpu.pc == 0x801ED364u && step > 703000u) {
             static int div_logs = 0;
@@ -638,7 +639,7 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
         else if (cpu.pc == 0x8021B608u) gxd_vfmt++;
         else if (cpu.pc == 0x8021C5E4u) { gxd_begin++; if (gxd_begin == 1u) g_wg_cap_on = 1u; if (g_gx_state_cb) g_gx_state_cb(11u, cpu.gpr[3], cpu.gpr[4], cpu.gpr[5], 0); }
         else if (cpu.pc == 0x8021DB00u) { gxd_texinit++;
-            if (g_tex_log_n < 6u) { g_tex_img[g_tex_log_n] = cpu.gpr[4]; g_tex_w[g_tex_log_n] = cpu.gpr[5]; g_tex_h[g_tex_log_n] = cpu.gpr[6]; g_tex_fmt[g_tex_log_n] = cpu.gpr[7]; g_tex_log_n++; }
+            if (g_tex_log_n < 6u && cpu.gpr[4] >= 0x80000000u && cpu.gpr[4] != 0x80914B20u) { g_tex_img[g_tex_log_n] = cpu.gpr[4]; g_tex_w[g_tex_log_n] = cpu.gpr[5]; g_tex_h[g_tex_log_n] = cpu.gpr[6]; g_tex_fmt[g_tex_log_n] = cpu.gpr[7]; g_tex_log_n++; }
             if (g_gx_state_cb) g_gx_state_cb(14u, cpu.gpr[3], cpu.gpr[4], cpu.gpr[5], cpu.gpr[6]); }
         else if (cpu.pc == 0x802A2380u) g_cnt_fastopen++;
         else if (cpu.pc == 0x802A23F4u) g_cnt_open++;
