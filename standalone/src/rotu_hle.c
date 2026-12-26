@@ -28,6 +28,9 @@ static rotu_gx_state_cb_t g_gx_state_cb = NULL;
 static uint32_t gxd_proj = 0, gxd_mtx = 0, gxd_vp = 0, gxd_vdesc = 0, gxd_vfmt = 0;
 static uint32_t gxd_begin = 0, gxd_texinit = 0, gxd_texload = 0, gxd_copydisp = 0;
 static uint32_t xrs_hits = 0, xrs_last_lr = 0, xrs_last_r3 = 0, xrs_last_r4 = 0, xrs_last_r5 = 0;
+static uint32_t g_cnt_fastopen = 0, g_cnt_open = 0, g_cnt_readabs = 0, g_cnt_readcb = 0;
+static uint32_t g_tex_log_n = 0;
+static uint32_t g_tex_img[6], g_tex_w[6], g_tex_h[6], g_tex_fmt[6];
 static uint32_t g_wg_writes = 0;
 static uint32_t g_wg_bytes = 0;
 static uint32_t g_wg_cap_on = 0;
@@ -249,7 +252,7 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
 
     cpu.pc = entry;
     cpu.external_write = rotu_external_write;
-    g_wg_writes = g_wg_bytes = g_wg_cap_on = g_wg_cap_len = g_wg_ev_n = g_dvd_skip_cnt = 0;
+    g_wg_writes = g_wg_bytes = g_wg_cap_on = g_wg_cap_len = g_wg_ev_n = g_dvd_skip_cnt = g_cnt_fastopen = g_cnt_open = g_cnt_readabs = g_cnt_readcb = g_tex_log_n = 0;
     cpu.gpr[1] = 0x817FF000u;
     cpu.msr |= 0x00002000u; // MSR_FP
 
@@ -430,7 +433,13 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
         else if (cpu.pc == 0x8021B184u) { gxd_vdesc++; if (g_gx_state_cb) g_gx_state_cb(12u, cpu.gpr[3], cpu.gpr[4], 0, 0); }
         else if (cpu.pc == 0x8021B608u) gxd_vfmt++;
         else if (cpu.pc == 0x8021C5E4u) { gxd_begin++; if (gxd_begin == 1u) g_wg_cap_on = 1u; if (g_gx_state_cb) g_gx_state_cb(11u, cpu.gpr[3], cpu.gpr[4], cpu.gpr[5], 0); }
-        else if (cpu.pc == 0x8021DB00u) { gxd_texinit++; if (g_gx_state_cb) g_gx_state_cb(14u, cpu.gpr[3], cpu.gpr[4], cpu.gpr[5], cpu.gpr[6]); }
+        else if (cpu.pc == 0x8021DB00u) { gxd_texinit++;
+            if (g_tex_log_n < 6u) { g_tex_img[g_tex_log_n] = cpu.gpr[4]; g_tex_w[g_tex_log_n] = cpu.gpr[5]; g_tex_h[g_tex_log_n] = cpu.gpr[6]; g_tex_fmt[g_tex_log_n] = cpu.gpr[7]; g_tex_log_n++; }
+            if (g_gx_state_cb) g_gx_state_cb(14u, cpu.gpr[3], cpu.gpr[4], cpu.gpr[5], cpu.gpr[6]); }
+        else if (cpu.pc == 0x802A2380u) g_cnt_fastopen++;
+        else if (cpu.pc == 0x802A23F4u) g_cnt_open++;
+        else if (cpu.pc == 0x802A44FCu) g_cnt_readabs++;
+        else if (cpu.pc == 0x801F4914u) g_cnt_readcb++;
         else if (cpu.pc == 0x8021E108u) gxd_texload++;
         else if (cpu.pc == 0x8021D110u) gxd_copydisp++;
         else if (cpu.pc == 0x80058F18u) {
@@ -786,6 +795,17 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
     }
     for (uint32_t i = 0; i < g_wg_ev_n; i++)
         hle_log(out_log, out_cap, &pos, "[HLE] WG[%u] sz=%u val=0x%08X\n", i, g_wg_ev_sz[i], (uint32_t)g_wg_ev_val[i]);
+    hle_log(out_log, out_cap, &pos, "[HLE] DVD extra: fastOpen=%u open=%u readAbs=%u readCB=%u\n", g_cnt_fastopen, g_cnt_open, g_cnt_readabs, g_cnt_readcb);
+    for (uint32_t i = 0; i < g_tex_log_n; i++)
+        hle_log(out_log, out_cap, &pos, "[HLE] TEX[%u]: img=0x%08X %ux%u fmt=%u\n", i, g_tex_img[i], g_tex_w[i], g_tex_h[i], g_tex_fmt[i]);
+    {
+        uint32_t nz0 = 0, nz1 = 0;
+        for (uint32_t k = 0; k < 256u * 240u * 4u; k++) {
+            if (0x001A8020u + k < 0x01800000u && cpu.ram[0x001A8020u + k]) nz0++;
+            if (0x00619BA0u + k < 0x01800000u && cpu.ram[0x00619BA0u + k]) nz1++;
+        }
+        hle_log(out_log, out_cap, &pos, "[HLE] TEX nonZero: 0x001A8020=%u/245760 0x80619BA0=%u/245760\n", nz0, nz1);
+    }
     hle_log(out_log, out_cap, &pos, "[HLE] GX draw: proj=%u mtx=%u vp=%u vdesc=%u vfmt=%u begin=%u texInit=%u texLoad=%u copyDisp=%u\n",
             gxd_proj, gxd_mtx, gxd_vp, gxd_vdesc, gxd_vfmt, gxd_begin, gxd_texinit, gxd_texload, gxd_copydisp);
     hle_log(out_log, out_cap, &pos, "[HLE] xRenderStateBlendAndZModesSet hits=%u lastLR=0x%08X r3=%u r4=%u r5=%u\n",

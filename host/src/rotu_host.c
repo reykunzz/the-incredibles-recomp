@@ -121,7 +121,7 @@ static void draw_frame(uint32_t frame) {
 
   if (g_dvd_ok && g_files_ok && g_mod_ok && g_cpu_ok) {
     // UNGU/MAGENTA: 4-in-1! .rvz + files + module + REAL ARM64 CPU OSInit/DVDInit DONE!
-    color = (GXColor){ .r = (uint8_t)(120 + pulse), .g = 24, .b = (uint8_t)(150 + pulse), .a = 255 };
+    color = (GXColor){ .r = 18, .g = 22, .b = 32, .a = 255 }; /* calm dark slate */
   } else if (g_dvd_ok && g_files_ok && g_mod_ok) {
     // CYAN: .rvz + files + module OK (belum jalankan main.dol)
     color = (GXColor){ .r = 12, .g = (uint8_t)(120 + pulse), .b = (uint8_t)(145 + pulse), .a = 255 };
@@ -341,7 +341,7 @@ int aurora_main(int argc, char* argv[]) {
   }
 
   if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
-  boot_log("=== RotuHost v0.9.6-gx-fifo-aligned ===");
+  boot_log("=== RotuHost v0.9.7-clean-bg-texprobe ===");
 
   if (disc_path && disc_path[0]) {
     g_dvd_ok = aurora_dvd_open(disc_path);
