@@ -13,7 +13,7 @@ android {
         minSdk = 28
         targetSdk = 34
         versionCode = 1
-        versionName = "0.9.5-gx-fifo-replay"
+        versionName = "0.9.6-gx-fifo-aligned"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

@@ -239,14 +239,23 @@ static void rotu_gx_fifo_bridge(uint32_t size, uint32_t value) {
 
 static void rotu_replay_fifo_quads(void) {
   if (g_fifo_quad_count == 0u) return;
+  GXClearVtxDesc();
   GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
-  GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
-  for (uint32_t i = 0; i < g_fifo_quad_count; i++) {
+  GXSetVtxDesc(GX_VA_CLR0, GX_DIRECT);
+  GXSetVtxAttrFmt(GX_VTXFMT1, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+  GXSetVtxAttrFmt(GX_VTXFMT1, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0);
+  GXSetNumChans(1);
+  GXSetNumTexGens(0);
+  GXSetNumTevStages(1);
+  GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+  GXSetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
+  const uint32_t n = g_fifo_quad_count > 4u ? 4u : g_fifo_quad_count;
+  for (uint32_t i = 0; i < n; i++) {
     const RotuFifoQuad* q = &g_fifo_quads[i];
-    GXBegin(GX_TRIANGLESTRIP, GX_VTXFMT0, 4);
+    GXBegin(GX_TRIANGLESTRIP, GX_VTXFMT1, 4);
     for (int v = 0; v < 4; v++) {
       GXPosition3f32(q->x[v] * 2.0f - 1.0f, q->y[v] * 2.0f - 1.0f, 0.0f);
-      GXTexCoord2f32(q->u[v], q->v[v]);
+      GXColor4u8(40, 160, 255, 64);
     }
     GXEnd();
   }
@@ -332,7 +341,7 @@ int aurora_main(int argc, char* argv[]) {
   }
 
   if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
-  boot_log("=== RotuHost v0.9.5-gx-fifo-replay ===");
+  boot_log("=== RotuHost v0.9.6-gx-fifo-aligned ===");
 
   if (disc_path && disc_path[0]) {
     g_dvd_ok = aurora_dvd_open(disc_path);
