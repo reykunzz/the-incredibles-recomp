@@ -187,12 +187,19 @@ typedef void (*fn_set_gx_state_t)(void (*cb)(uint32_t, uint32_t, uint32_t, uint3
 static uint32_t g_gx_clear_rgba = 0x101828FFu;
 static uint32_t g_gx_clear_z = 0x00FFFFFFu;
 
-static uint32_t g_gx_op_cnt[12] = {0};
+static uint32_t g_gx_op_cnt[16] = {0};
+static uint32_t g_gx_begin_samp[8][3];
+static uint32_t g_gx_begin_samp_n = 0;
+static uint32_t g_gx_vdesc_samp[8][2];
+static uint32_t g_gx_vdesc_samp_n = 0;
+static uint32_t g_gx_tex_samp[8][2];
+static uint32_t g_gx_tex_samp_n = 0;
+static uint32_t g_gx_proj_type = 0xFFFFFFFFu;
 static bool g_gx_has_scissor = false;
 static uint32_t g_gx_scis[4] = {0, 0, 640, 480};
 
 static void rotu_gx_state_bridge(uint32_t op, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
-  if (op < 12u) g_gx_op_cnt[op]++;
+  if (op < 16u) g_gx_op_cnt[op]++;
   switch (op) {
     case 2u: /* GXSetCopyClear */
       g_gx_clear_rgba = a0;
@@ -204,6 +211,31 @@ static void rotu_gx_state_bridge(uint32_t op, uint32_t a0, uint32_t a1, uint32_t
       break;
     case 10u: /* RwCameraShowRaster */
       g_gx_copy_count++;
+      break;
+    case 11u: /* GXBegin: prim, vtxfmt, nverts */
+      if (g_gx_begin_samp_n < 8u) {
+        g_gx_begin_samp[g_gx_begin_samp_n][0] = a0;
+        g_gx_begin_samp[g_gx_begin_samp_n][1] = a1;
+        g_gx_begin_samp[g_gx_begin_samp_n][2] = a2;
+        g_gx_begin_samp_n++;
+      }
+      break;
+    case 12u: /* GXSetVtxDesc: attr, type */
+      if (g_gx_vdesc_samp_n < 8u) {
+        g_gx_vdesc_samp[g_gx_vdesc_samp_n][0] = a0;
+        g_gx_vdesc_samp[g_gx_vdesc_samp_n][1] = a1;
+        g_gx_vdesc_samp_n++;
+      }
+      break;
+    case 13u: /* GXSetProjection: mtx, type */
+      g_gx_proj_type = a1;
+      break;
+    case 14u: /* GXInitTexObj: obj, ptr, w, h */
+      if (g_gx_tex_samp_n < 8u) {
+        g_gx_tex_samp[g_gx_tex_samp_n][0] = a2;
+        g_gx_tex_samp[g_gx_tex_samp_n][1] = a3;
+        g_gx_tex_samp_n++;
+      }
       break;
     default:
       break;
@@ -231,7 +263,7 @@ int aurora_main(int argc, char* argv[]) {
   }
 
   if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
-  boot_log("=== RotuHost v0.9.3-gx-safe-cache ===");
+  boot_log("=== RotuHost v0.9.4-gx-first-draw ===");
 
   if (disc_path && disc_path[0]) {
     g_dvd_ok = aurora_dvd_open(disc_path);
@@ -288,6 +320,15 @@ fn_set_dvd_t fn_set_dvd = NULL;
         g_cpu_ok = true;
         boot_log("[CPU] Returned %d steps (VI=%u GX=%u)", steps, g_vi_retrace_count, g_gx_copy_count);
         boot_log("[GFX] GX bridge ops: init=%u clear=%u scis=%u blend=%u col=%u alpha=%u z=%u tev=%u dd=%u sr=%u", g_gx_op_cnt[1], g_gx_op_cnt[2], g_gx_op_cnt[3], g_gx_op_cnt[4], g_gx_op_cnt[5], g_gx_op_cnt[6], g_gx_op_cnt[7], g_gx_op_cnt[8], g_gx_op_cnt[9], g_gx_op_cnt[10]);
+      boot_log("[GFX] GX detail: projType=%u scis=(%u,%u,%u,%u) beginS=%u vdescS=%u texS=%u",
+               g_gx_proj_type, g_gx_scis[0], g_gx_scis[1], g_gx_scis[2], g_gx_scis[3],
+               g_gx_begin_samp_n, g_gx_vdesc_samp_n, g_gx_tex_samp_n);
+      for (uint32_t i = 0; i < g_gx_begin_samp_n; i++)
+        boot_log("[GFX]   GXBegin[%u]: prim=0x%X fmt=%u nverts=%u", i, g_gx_begin_samp[i][0], g_gx_begin_samp[i][1], g_gx_begin_samp[i][2]);
+      for (uint32_t i = 0; i < g_gx_vdesc_samp_n; i++)
+        boot_log("[GFX]   GXSetVtxDesc[%u]: attr=%u type=%u", i, g_gx_vdesc_samp[i][0], g_gx_vdesc_samp[i][1]);
+      for (uint32_t i = 0; i < g_gx_tex_samp_n; i++)
+        boot_log("[GFX]   GXInitTexObj[%u]: %ux%u", i, g_gx_tex_samp[i][0], g_gx_tex_samp[i][1]);
         if (g_log_file) { fprintf(g_log_file, "%s", hle_log); fflush(g_log_file); }
         ALOGI("%s", hle_log);
       } else {
@@ -332,6 +373,11 @@ fn_set_dvd_t fn_set_dvd = NULL;
     }
     if (exiting || paused || !aurora_begin_frame()) continue;
     { GXColor c_game = { (u8)(g_gx_clear_rgba >> 24), (u8)(g_gx_clear_rgba >> 16), (u8)(g_gx_clear_rgba >> 8), (u8)g_gx_clear_rgba }; GXSetCopyClear(c_game, g_gx_clear_z); }
+    if (g_gx_has_scissor && g_gx_scis[2] > 0u && g_gx_scis[3] > 0u && g_gx_scis[0] < 640u && g_gx_scis[1] < 480u) {
+      u32 sw = g_gx_scis[2] > 640u ? 640u : g_gx_scis[2];
+      u32 sh = g_gx_scis[3] > 480u ? 480u : g_gx_scis[3];
+      GXSetScissor(g_gx_scis[0], g_gx_scis[1], sw, sh);
+    }
     draw_frame(frame++);
     aurora_end_frame();
   }

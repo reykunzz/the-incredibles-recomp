@@ -13,7 +13,7 @@ android {
         minSdk = 28
         targetSdk = 34
         versionCode = 1
-        versionName = "0.9.3-gx-safe-cache"
+        versionName = "0.9.4-gx-first-draw"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
