@@ -280,6 +280,12 @@ static void rotu_replay_fifo_quads(void) {
   const RotuFifoQuad* src = g_fifo_quad_draw_count ? g_fifo_quads_draw : g_fifo_quads;
   const uint32_t cnt = g_fifo_quad_draw_count ? g_fifo_quad_draw_count : g_fifo_quad_count;
   if (cnt == 0u) return;
+  static int logged_q = 0;
+  if (!logged_q) { logged_q = 1; boot_log("[GFX] Q0=(%.2f,%.2f uv=%.2f,%.2f) Q1=(%.2f,%.2f uv=%.2f,%.2f) cnt=%u", src[0].x[0], src[0].y[0], src[0].u[0], src[0].v[0], cnt>1?src[1].x[0]:0.0f, cnt>1?src[1].y[0]:0.0f, cnt>1?src[1].u[0]:0.0f, cnt>1?src[1].v[0]:0.0f, cnt); }
+  GXSetScissor(0, 0, 640, 480);
+  GXSetCullMode(GX_CULL_NONE);
+  GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
+  GXSetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
   GXClearVtxDesc();
   GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
   GXSetVtxDesc(GX_VA_CLR0, GX_DIRECT);
@@ -388,7 +394,7 @@ int aurora_main(int argc, char* argv[]) {
   }
 
   if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
-  boot_log("=== RotuHost v0.10.0-live-render-pad ===");
+  boot_log("=== RotuHost v0.10.1-gx-visibility-fix ===");
 
   if (disc_path && disc_path[0]) {
     g_dvd_ok = aurora_dvd_open(disc_path);
