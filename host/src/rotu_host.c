@@ -294,7 +294,7 @@ static void rotu_replay_fifo_quads(void) {
     boot_log("[GFX] FRAW1: %08X %08X %08X %08X %08X %08X %08X %08X", g_fraw_snap[8],g_fraw_snap[9],g_fraw_snap[10],g_fraw_snap[11],g_fraw_snap[12],g_fraw_snap[13],g_fraw_snap[14],g_fraw_snap[15]);
     boot_log("[GFX] QBOX: nz=%u/%u q0=(%.2f,%.2f)(%.2f,%.2f)(%.2f,%.2f)(%.2f,%.2f)", nz, cnt, src[0].x[0],src[0].y[0],src[0].x[1],src[0].y[1],src[0].x[2],src[0].y[2],src[0].x[3],src[0].y[3]);
   }
-  { Mtx44 idp = {{1,0,0,0},{0,1,0,0},{0,0,1,0},{0,0,0,1}}; Mtx idm = {{1,0,0,0},{0,1,0,0},{0,0,1,0}}; GXSetViewport(0,0,640,480,0,1); GXSetProjection(idp, GX_ORTHOGRAPHIC); GXLoadPosMtxImm(idm, GX_PNMTX0); GXSetCurrentMtx(GX_PNMTX0); }
+  { float idp[4][4] = {{1,0,0,0},{0,1,0,0},{0,0,1,0},{0,0,0,1}}; float idm[3][4] = {{1,0,0,0},{0,1,0,0},{0,0,1,0}}; GXSetViewport(0,0,640,480,0,1); GXSetProjection(idp, GX_ORTHOGRAPHIC); GXLoadPosMtxImm(idm, GX_PNMTX0); GXSetCurrentMtx(GX_PNMTX0); }
   GXSetScissor(0, 0, 640, 480);
   GXSetCullMode(GX_CULL_NONE);
   GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
