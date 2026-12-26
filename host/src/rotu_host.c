@@ -183,6 +183,75 @@ static void rotu_vi_retrace_bridge(void) {
   }
 }
 
+
+typedef void (*fn_set_gx_fifo_t)(void (*cb)(uint32_t, uint32_t));
+typedef struct {
+  float x[4], y[4], u[4], v[4];
+} RotuFifoQuad;
+static RotuFifoQuad g_fifo_quads[16];
+static uint32_t g_fifo_quad_count = 0;
+static uint32_t g_fifo_state = 0; /* 0=idle, 1=wait_nverts, 2=read_verts */
+static uint32_t g_fifo_nverts = 0;
+static uint32_t g_fifo_fidx = 0;
+static uint32_t g_fifo_raw[16];
+
+static float rotu_decode_fifo_f32(uint32_t bits) {
+  if (bits == 0x59800000u) return 1.0f;
+  float f = 0.0f;
+  memcpy(&f, &bits, sizeof(f));
+  if (f > 10000.0f || f < -10000.0f) return 0.0f;
+  return f;
+}
+
+static void rotu_gx_fifo_bridge(uint32_t size, uint32_t value) {
+  if (size == 1u) {
+    uint8_t cmd = (uint8_t)(value & 0xFFu);
+    if (cmd == 0x98u) { /* GX_TRIANGLESTRIP */
+      g_fifo_state = 1u;
+      g_fifo_fidx = 0u;
+    } else if (cmd == 0x61u || cmd == 0x08u || cmd == 0x10u) {
+      g_fifo_state = 0u;
+    }
+    return;
+  }
+  if (size == 2u && g_fifo_state == 1u) {
+    g_fifo_nverts = value & 0xFFFFu;
+    g_fifo_state = (g_fifo_nverts == 4u) ? 2u : 0u;
+    g_fifo_fidx = 0u;
+    return;
+  }
+  if (size == 4u && g_fifo_state == 2u) {
+    if (g_fifo_fidx < 16u) g_fifo_raw[g_fifo_fidx++] = value;
+    if (g_fifo_fidx == 16u) {
+      if (g_fifo_quad_count < 16u) {
+        RotuFifoQuad* q = &g_fifo_quads[g_fifo_quad_count++];
+        for (int i = 0; i < 4; i++) {
+          q->x[i] = rotu_decode_fifo_f32(g_fifo_raw[i * 4 + 0]);
+          q->y[i] = rotu_decode_fifo_f32(g_fifo_raw[i * 4 + 1]);
+          q->u[i] = rotu_decode_fifo_f32(g_fifo_raw[i * 4 + 2]);
+          q->v[i] = rotu_decode_fifo_f32(g_fifo_raw[i * 4 + 3]);
+        }
+      }
+      g_fifo_state = 0u;
+    }
+  }
+}
+
+static void rotu_replay_fifo_quads(void) {
+  if (g_fifo_quad_count == 0u) return;
+  GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+  GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+  for (uint32_t i = 0; i < g_fifo_quad_count; i++) {
+    const RotuFifoQuad* q = &g_fifo_quads[i];
+    GXBegin(GX_TRIANGLESTRIP, GX_VTXFMT0, 4);
+    for (int v = 0; v < 4; v++) {
+      GXPosition3f32(q->x[v] * 2.0f - 1.0f, q->y[v] * 2.0f - 1.0f, 0.0f);
+      GXTexCoord2f32(q->u[v], q->v[v]);
+    }
+    GXEnd();
+  }
+}
+
 typedef void (*fn_set_gx_state_t)(void (*cb)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t));
 static uint32_t g_gx_clear_rgba = 0x101828FFu;
 static uint32_t g_gx_clear_z = 0x00FFFFFFu;
@@ -263,7 +332,7 @@ int aurora_main(int argc, char* argv[]) {
   }
 
   if (log_path && log_path[0]) g_log_file = fopen(log_path, "w");
-  boot_log("=== RotuHost v0.9.4-gx-first-draw ===");
+  boot_log("=== RotuHost v0.9.5-gx-fifo-replay ===");
 
   if (disc_path && disc_path[0]) {
     g_dvd_ok = aurora_dvd_open(disc_path);
@@ -304,6 +373,11 @@ fn_set_dvd_t fn_set_dvd = NULL;
         g_aurora_ready = true;
         fn_set_gx_state(rotu_gx_state_bridge);
         boot_log("[GFX] GX state bridge connected to Aurora (10 ops)");
+        fn_set_gx_fifo_t fn_set_gx_fifo = (fn_set_gx_fifo_t)dlsym(g_mod_handle, "rotu_hle_set_gx_fifo_cb");
+        if (fn_set_gx_fifo) {
+          fn_set_gx_fifo(rotu_gx_fifo_bridge);
+          boot_log("[GFX] GXWGFifo replay bridge connected to Aurora");
+        }
       }
       boot_log("[GFX] VI/GX HLE callbacks connected to Aurora");
     }
@@ -320,6 +394,7 @@ fn_set_dvd_t fn_set_dvd = NULL;
         g_cpu_ok = true;
         boot_log("[CPU] Returned %d steps (VI=%u GX=%u)", steps, g_vi_retrace_count, g_gx_copy_count);
         boot_log("[GFX] GX bridge ops: init=%u clear=%u scis=%u blend=%u col=%u alpha=%u z=%u tev=%u dd=%u sr=%u", g_gx_op_cnt[1], g_gx_op_cnt[2], g_gx_op_cnt[3], g_gx_op_cnt[4], g_gx_op_cnt[5], g_gx_op_cnt[6], g_gx_op_cnt[7], g_gx_op_cnt[8], g_gx_op_cnt[9], g_gx_op_cnt[10]);
+      boot_log("[GFX] GX FIFO quads captured: %u", g_fifo_quad_count);
       boot_log("[GFX] GX detail: projType=%u scis=(%u,%u,%u,%u) beginS=%u vdescS=%u texS=%u",
                g_gx_proj_type, g_gx_scis[0], g_gx_scis[1], g_gx_scis[2], g_gx_scis[3],
                g_gx_begin_samp_n, g_gx_vdesc_samp_n, g_gx_tex_samp_n);
@@ -379,6 +454,7 @@ fn_set_dvd_t fn_set_dvd = NULL;
       GXSetScissor(g_gx_scis[0], g_gx_scis[1], sw, sh);
     }
     draw_frame(frame++);
+    rotu_replay_fifo_quads();
     aurora_end_frame();
   }
 

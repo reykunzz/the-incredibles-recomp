@@ -17,11 +17,46 @@ typedef void (*rotu_gx_copy_disp_cb_t)(uint32_t xfb_va, uint32_t clear_fb);
 static rotu_vi_retrace_cb_t g_vi_retrace_cb = NULL;
 static rotu_gx_copy_disp_cb_t g_gx_copy_disp_cb = NULL;
 
+typedef void (*rotu_gx_fifo_cb_t)(uint32_t size, uint32_t value);
+static rotu_gx_fifo_cb_t g_gx_fifo_cb = NULL;
+void rotu_hle_set_gx_fifo_cb(rotu_gx_fifo_cb_t cb) {
+    g_gx_fifo_cb = cb;
+}
+
 typedef void (*rotu_gx_state_cb_t)(uint32_t op, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
 static rotu_gx_state_cb_t g_gx_state_cb = NULL;
 static uint32_t gxd_proj = 0, gxd_mtx = 0, gxd_vp = 0, gxd_vdesc = 0, gxd_vfmt = 0;
 static uint32_t gxd_begin = 0, gxd_texinit = 0, gxd_texload = 0, gxd_copydisp = 0;
 static uint32_t xrs_hits = 0, xrs_last_lr = 0, xrs_last_r3 = 0, xrs_last_r4 = 0, xrs_last_r5 = 0;
+static uint32_t g_wg_writes = 0;
+static uint32_t g_wg_bytes = 0;
+static uint32_t g_wg_cap_on = 0;
+static uint32_t g_wg_cap_len = 0;
+static uint8_t g_wg_cap[64];
+static uint32_t g_wg_ev_n = 0;
+static uint32_t g_wg_ev_sz[24];
+static uint64_t g_wg_ev_val[24];
+static uint32_t g_dvd_skip_cnt = 0;
+
+static void rotu_external_write(CPUState* c, u32 addr, u64 value, u32 size) {
+    (void)c;
+    if (addr >= 0xCC008000u && addr < 0xCC009000u) {
+        g_wg_writes++;
+        g_wg_bytes += size;
+        if (g_gx_fifo_cb && size > 0u && size <= 4u) g_gx_fifo_cb(size, (uint32_t)value);
+        if (g_wg_cap_on && g_wg_ev_n < 24u) {
+            g_wg_ev_sz[g_wg_ev_n] = size;
+            g_wg_ev_val[g_wg_ev_n] = value;
+            g_wg_ev_n++;
+        }
+        if (g_wg_cap_on && size > 0u && size <= 8u && g_wg_cap_len + size <= sizeof(g_wg_cap)) {
+            for (u32 i = 0; i < size; i++) {
+                g_wg_cap[g_wg_cap_len++] = (uint8_t)((value >> (8u * (size - 1u - i))) & 0xFFu);
+            }
+        }
+    }
+}
+
 
 void rotu_hle_set_gx_state_cb(rotu_gx_state_cb_t cb) {
     g_gx_state_cb = cb;
@@ -213,6 +248,8 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
     }
 
     cpu.pc = entry;
+    cpu.external_write = rotu_external_write;
+    g_wg_writes = g_wg_bytes = g_wg_cap_on = g_wg_cap_len = g_wg_ev_n = g_dvd_skip_cnt = 0;
     cpu.gpr[1] = 0x817FF000u;
     cpu.msr |= 0x00002000u; // MSR_FP
 
@@ -392,7 +429,7 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
         else if (cpu.pc == 0x80220168u) gxd_vp++;
         else if (cpu.pc == 0x8021B184u) { gxd_vdesc++; if (g_gx_state_cb) g_gx_state_cb(12u, cpu.gpr[3], cpu.gpr[4], 0, 0); }
         else if (cpu.pc == 0x8021B608u) gxd_vfmt++;
-        else if (cpu.pc == 0x8021C5E4u) { gxd_begin++; if (g_gx_state_cb) g_gx_state_cb(11u, cpu.gpr[3], cpu.gpr[4], cpu.gpr[5], 0); }
+        else if (cpu.pc == 0x8021C5E4u) { gxd_begin++; if (gxd_begin == 1u) g_wg_cap_on = 1u; if (g_gx_state_cb) g_gx_state_cb(11u, cpu.gpr[3], cpu.gpr[4], cpu.gpr[5], 0); }
         else if (cpu.pc == 0x8021DB00u) { gxd_texinit++; if (g_gx_state_cb) g_gx_state_cb(14u, cpu.gpr[3], cpu.gpr[4], cpu.gpr[5], cpu.gpr[6]); }
         else if (cpu.pc == 0x8021E108u) gxd_texload++;
         else if (cpu.pc == 0x8021D110u) gxd_copydisp++;
@@ -581,6 +618,10 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
                 hle_log(out_log, out_cap, &pos, "[HLE] DVDRead('%s', len=%u, off=%u) -> %d\n",
                         g_dvd_paths[slot], len, off, got);
             }
+            if (got < 0 && g_dvd_skip_cnt < 8u) {
+                g_dvd_skip_cnt++;
+                hle_log(out_log, out_cap, &pos, "[HLE] DVDRead SKIP slot=%d dst=0x%08X len=%u off=%u\n", slot, dst, len, off);
+            }
             uint32_t cb = cpu.gpr[7];
             hle_wr32(cpu.ram, fi + 0x0Cu, 0u);
             if (cb != 0u && got >= 0 && !g_dvd_cb_active) {
@@ -736,6 +777,15 @@ int rotu_hle_run_boot_mem(const uint8_t* dol, size_t dol_size, uint32_t max_step
         }
     }
 
+    hle_log(out_log, out_cap, &pos, "[HLE] GXWGFifo: writes=%u bytes=%u cap=%u\n", g_wg_writes, g_wg_bytes, g_wg_cap_len);
+    if (g_wg_cap_len > 0u) {
+        char hx[200]; size_t hp = 0;
+        for (uint32_t i = 0; i < g_wg_cap_len && i < 64u && hp + 4 < sizeof(hx); i++)
+            hp += (size_t)snprintf(hx + hp, sizeof(hx) - hp, "%02X ", g_wg_cap[i]);
+        hle_log(out_log, out_cap, &pos, "[HLE] FIFO[0..%u]: %s\n", g_wg_cap_len - 1u, hx);
+    }
+    for (uint32_t i = 0; i < g_wg_ev_n; i++)
+        hle_log(out_log, out_cap, &pos, "[HLE] WG[%u] sz=%u val=0x%08X\n", i, g_wg_ev_sz[i], (uint32_t)g_wg_ev_val[i]);
     hle_log(out_log, out_cap, &pos, "[HLE] GX draw: proj=%u mtx=%u vp=%u vdesc=%u vfmt=%u begin=%u texInit=%u texLoad=%u copyDisp=%u\n",
             gxd_proj, gxd_mtx, gxd_vp, gxd_vdesc, gxd_vfmt, gxd_begin, gxd_texinit, gxd_texload, gxd_copydisp);
     hle_log(out_log, out_cap, &pos, "[HLE] xRenderStateBlendAndZModesSet hits=%u lastLR=0x%08X r3=%u r4=%u r5=%u\n",
